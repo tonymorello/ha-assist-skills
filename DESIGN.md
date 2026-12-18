@@ -149,8 +149,10 @@ The tool is built when the assistant is asked, from the same cache
 action's fields with the selectors it declares, its target constraints, and whether
 it returns a response. It carries the action's own name with `.` replaced by `__`
 — core's convention — so a procedure written as `weather.get_forecasts` and the
-tool list agree without anyone translating between them. The index names the grants
-for the same reason.
+tool list agree without anyone translating between them. The index prints exactly
+that name, under the skill that grants it — a list of tool names above the skill list
+reads as another skill and says nothing about which procedure decides when to call
+one.
 
 Two things the cache does not give us are handled rather than hidden:
 
@@ -258,7 +260,9 @@ changes — `model.parse_bundle` is already the only reader.
 - **B6 — granted actions.** Done in code: the capability step as core's own action
   picker, the action stored with whatever the author filled in and those values
   pinned — absent from the parameters and stated in the description — tools built at
-  prompt time from the registry's cached description, a description assembled where the registry is
+  prompt time from the registry's cached description, and the index printing each
+  grant under the skill that grants it (kebab-case skill ids, core's
+  `{domain}__{name}` for callables), a description assembled where the registry is
   silent, the target passed through for core to resolve, responses asked for only
   where the action can answer, per-bundle uniqueness with the owner named, the
   action's own name as the tool name, equality so two bundles granting one action

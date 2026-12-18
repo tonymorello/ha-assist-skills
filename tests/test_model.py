@@ -44,6 +44,7 @@ from ha_assist_skills.model import (
     skill_record,
     skills_of,
     slug_for,
+    tool_name,
     stored_slug,
     validate_skill,
     validate_grants,
@@ -51,6 +52,16 @@ from ha_assist_skills.model import (
 
 
 # --- the identifier a name becomes -------------------------------------------
+
+
+def test_the_two_identifier_shapes_are_deliberately_different():
+    """A skill is kebab-case, a callable keeps underscores, so a model can tell a
+    procedure it should read from an action it can call without looking anything up.
+    """
+    assert slug_for("Weather Forecast Ops") == "weather-forecast-ops"
+    assert tool_name("weather.get_forecasts") == "weather__get_forecasts"
+    assert "_" not in slug_for("Weather Forecast Ops")
+    assert "-" not in tool_name("weather.get_forecasts")
 
 
 def test_slug_is_derived_from_the_name():
@@ -307,6 +318,28 @@ def test_index_names_skills_and_omits_bodies():
     assert "- weather-forecast: Use when asked about current weather." in index
     assert "must not reach the prompt" not in index
     assert "skill reader tool" in index  # how the assistant is told to read it
+
+
+def test_a_grant_is_listed_under_the_skill_that_grants_it():
+    """Printed above the skill list, a tool name reads as another skill — and it
+    names no procedure that decides when to call it."""
+    bundle, errors = parse_bundle(
+        "House",
+        skills_of(
+            [
+                make_skill("k1", "Weather Today", description="asked about weather", body="b", actions=[WEATHER_ACTION]),
+                make_skill("k2", "Clean Up", description="asked about tidying", body="b2"),
+            ]
+        ),
+    )
+    assert not errors
+    lines = index_text(bundle).split("\n")
+
+    at = lines.index("- weather-today: asked about weather")
+    assert lines[at + 1] == "  Calls: weather__get_forecasts"
+    # the skill that grants nothing gets no Calls line, and comes after
+    assert lines.index("- clean-up: asked about tidying") > at + 1
+    assert sum(1 for l in lines if l.startswith("  Calls:")) == 1
 
 
 def test_empty_bundle_says_so_instead_of_offering_nothing():

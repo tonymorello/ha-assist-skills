@@ -23,8 +23,18 @@ What the registry does not supply is only the prose: most actions carry no
 description, so the tool's description is assembled mechanically from the action's
 own schema — what it calls, which fields it needs, which values a field offers.
 *When* to reach for it is never guessed: that is the skill's procedure. A capability
-that needs several steps together, or a value that must never vary, is a script:
-Home Assistant already turns an exposed script into a tool.
+that needs several steps together is a script: Home Assistant already turns an exposed
+script into a tool.
+
+### Naming
+
+Two shapes, deliberately unlike each other. A skill's identifier is kebab-case,
+derived from its name by Home Assistant's own slugify — `Weather Forecast Ops` becomes
+`weather-forecast-ops` — and it does not change once the skill exists. A granted
+action keeps the action's name with core's separator — `weather.get_forecasts` is
+offered as `weather__get_forecasts`. Hyphens mean a procedure you read; underscores
+mean an action you call. In the prompt a grant is listed under the skill that grants
+it, so the name and the procedure that says when to use it arrive as one entry.
 
 ## How it works
 
@@ -38,7 +48,8 @@ Home Assistant already turns an exposed script into a tool.
 3. Enable the bundle **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 
-Only the index — names and descriptions — is in every prompt. A procedure is read
+Only the index — each skill's name, description, and the actions that skill grants —
+is in every prompt. A procedure is read
 when the assistant decides the skill applies, and is rendered then, so a procedure
 may contain Jinja templates over live state at no prompt cost. The procedure is
 edited with Home Assistant's template editor, which completes entity ids and

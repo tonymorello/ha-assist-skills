@@ -126,7 +126,11 @@ class MigrationPlan:
 
 
 def slug_for(name: str) -> str:
-    """The identifier a name becomes. Home Assistant's own slugify, lowercase."""
+    """The identifier a name becomes: kebab-case, Home Assistant's own slugify.
+
+    "Weather Forecast Ops" is `weather-forecast-ops`. Hyphens are what a skill
+    looks like, so nothing a model reads confuses a skill with a callable.
+    """
     return unicode_slug.slugify(name)
 
 
@@ -477,15 +481,15 @@ _EMPTY = (
     "integration page."
 )
 
-# Only when some skill grants an action. A granted action is offered to the model
-# by name and description on its own, so the index only says where to learn when
-# to use it — and the name the procedure should use is the action's own, written
-# with a double underscore (`weather.get_forecasts` is offered as
-# `weather__get_forecasts`).
-_CAPABILITY_NOTE = (
-    "This bundle also grants actions you may call directly, by the names listed "
-    "here (the action's own name with '.' replaced by '__'); a skill's procedure "
-    "says when to call them:\n{grants}"
+# The two identifier shapes, deliberately different: a skill is kebab-case (a slug
+# Home Assistant itself produces from its name), a tool is an action name with its
+# separator kept (`weather.get_forecasts` is offered as `weather__get_forecasts`,
+# core's own convention). Hyphens therefore mean a skill you read, underscores mean
+# an action you call, and the index lists a grant under the skill that grants it so
+# a procedure and the tool list agree without anyone translating between them.
+_GRANTS_LINE = (
+    "Each skill may also grant actions you may call directly. They are listed under "
+    "the skill that grants them, and you call them by the names listed there."
 )
 
 
@@ -494,7 +498,8 @@ def tool_name(action_id: str) -> str:
 
     Core's own convention (`{domain}__{name}`, as `homeassistant__call_action`
     names things), so a procedure that says `weather.get_forecasts` and the tool
-    list agree without anyone translating between the two.
+    list agree without anyone translating between the two — and underscores keep it
+    unmistakably a callable, where a skill's slug is kebab-case.
     """
     return action_id.replace(".", "__")
 
@@ -520,18 +525,25 @@ def all_actions(bundle: SkillBundle) -> list[str]:
 def index_text(bundle: SkillBundle) -> str:
     """The prompt fragment: skill names and descriptions, never bodies.
 
+    Grants are listed under the skill that grants them, not as a separate block at
+    the top: a bare list of tool names before the skills reads as part of the skill
+    list, and it says nothing about which procedure decides when to call one.
+
     The reader tool's own name is left out on purpose — when several APIs are
     merged, Home Assistant namespaces and lists them itself.
     """
     if not bundle.skills:
         return _EMPTY.format(title=bundle.title)
 
-    lines = [_INDEX_HEADER.format(title=bundle.title)]
-    lines.append(_ROUTING)
+    lines = [_INDEX_HEADER.format(title=bundle.title), _ROUTING]
     if any(skill.grants for skill in bundle.skills):
-        grants = "\n".join(f"  - {tool_name(a)}" for a in all_actions(bundle))
-        lines.append(_CAPABILITY_NOTE.format(grants=grants))
-    lines.extend(f"- {skill.slug}: {skill.description}" for skill in bundle.skills)
+        lines.append(_GRANTS_LINE)
+    for skill in bundle.skills:
+        lines.append(f"- {skill.slug}: {skill.description}")
+        if skill.grants:
+            lines.append(
+                "  Calls: " + ", ".join(tool_name(g.action) for g in skill.grants)
+            )
     return "\n".join(lines)
 
 
