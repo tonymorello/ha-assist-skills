@@ -14,19 +14,40 @@ bundle capabilities — they name them. This integration executes nothing.
 ## Shape
 
 ```
-config entry: Assist Skills (one, confirm-only)
- └─ subentry "skill_set": title + description (a routing hint, capped)
-     └─ skills: [{name, slug, description, body}]        ← stored in the subentry
- └─ per set → one llm.API  id=ha_assist_skills_<slug>  name="Skills: <Set>"
-     ├─ api_prompt: the set's index — names + descriptions, never bodies
+config entry: a bundle of skills — title = the name an assistant is offered
+ │            data.api_id, written once at first setup
+ └─ subentry "skill": title = the skill's name
+ │   data: {slug, description, body}
+ └─ one llm.API per entry   id=<the stored api_id>   name="Skills: <title>"
+     ├─ api_prompt: the index — names + descriptions, never bodies
      └─ tools:      skills_read → the body, rendered at read time
 ```
 
-An assistant is *given* a set by selecting "Skills: Kitchen" in its own LLM API
-settings. There is no per-agent assignment in this integration: the agent's API
-selection is the only switch, so there is one source of truth and nothing to
-keep in sync. That is simpler than ha-assist-memory's banks, which need agent
-binding because memory is scoped per agent.
+Two bundles of skills are two entries. An assistant is *given* a bundle by
+selecting "Skills: Kitchen" in its own LLM API settings. There is no per-agent
+assignment here: the agent's API selection is the only switch, so there is one
+source of truth and nothing to keep in sync.
+
+## Why there is no set layer
+
+The first shape had a `skill_set` subentry between the entry and the skills, and
+each set registered its own API. It was removed on 2026-12-18, after the first
+live run, because it turned out to be a home-made copy of something Home
+Assistant already provides:
+
+- **Grouping** is a config entry. "Several things of one kind" is exactly what
+  entries are for — `local_openai_compatible` has one entry per connection, and
+  each registers its own API for the same reason our bundles do.
+- **Per-bundle toggling** is the same entry's API row. The set gave nothing to
+  enable that the entry does not give.
+- Its cost was real: a second subentry type, an extra field in the skill form
+  whose dropdown offered *ids* rather than the set names ("value must be one of
+  ['01MA53CA0DDERKD4E6MF1JCX1G']" on the live instance), an id that broke when a
+  set was renamed, and housekeeping for rows whose set had been deleted.
+
+The one thing the set layer was for — grouping skills so an assistant gets some
+and not others — is what config entries are for. So a bundle is an entry, and the
+only row type is a skill.
 
 ## What is native, and what is ours
 
@@ -35,18 +56,18 @@ binding because memory is scoped per agent.
 | Capabilities (actions) | Home Assistant: `script__*`, entity actions, blueprints, `homeassistant__search_actions` |
 | Tool contracts, API registry, merging | `helpers/llm.py` — `async_register_api`, `API`, `APIInstance`, `MergedAPI` |
 | Enablement | the agent integration's multi-select, built from `llm.async_get_apis()` |
-| **Skill sets** | config subentries — the unit a human manages and an assistant enables |
-| **Skills** | stored inside the set; authored here, one per dialog |
-| **The index + the reader** | one `llm.API` per set |
+| **Bundles** | config entries — the unit a human manages and an assistant enables |
+| **Skills** | config subentries of a bundle: add, edit, delete are native |
+| **The index + the reader** | one `llm.API` per entry |
 
 Verified against core 2026.12:
 - `llm.async_register_api(hass, api)` accepts any API with a distinct `id` +
-  `name` and returns an unregister callable → per-set APIs are trivially legal.
+  `name` and returns an unregister callable → per-entry APIs are trivially legal.
 - `local_openai_compatible/config_flow.py` builds its API multi-select from
-  `llm.async_get_apis(hass)` (`label=api.name, value=api.id`) → our sets appear
+  `llm.async_get_apis(hass)` (`label=api.name, value=api.id`) → our bundles appear
   as rows there. This is the toggle.
-- Platform `llm_tools` attach to whichever core API is enabled, so they cannot
-  be toggled per set. Per-set granularity requires per-set APIs.
+- Platform `llm_tools` attach to whichever core API is enabled, so they cannot be
+  toggled per bundle. Per-bundle granularity requires per-bundle APIs.
 - Tools must be prefixed `{domain}__` and set `integration`; `Tool.parameters`
   (not `input_schema`), `ToolInput.tool_args` (not `tool_input`), and
   `ToolAnnotations` defaults are the *unsafe* case, so they are declared.
@@ -60,153 +81,155 @@ Verified against core 2026.12:
   blank lines survive, surrounding ones do not. A malformed template fails the
   form server-side as `InvalidData` ("Schema validation failed") — the editor
   catches it while typing, so that path is a fallback, not the normal one.
-- `async_show_menu` works in a subentry flow (bayesian's `async_step_user` uses
-  it to choose an observation type), and an integration may expose **several
-  subentry types**, each getting its own "Add …" button on the integration page
-  (mta: subway + bus; geocaching: code + tracked cache). Each subentry has
-  `config_entries/subentries/update` and `/delete` commands, so per-item edit and
-  delete are native; the row shows the subentry title, and rows are listed per
-  entry without grouping by type.
+- An integration may expose **several subentry types**, each getting its own
+  "Add …" button on the integration page (mta: subway + bus; geocaching: code +
+  tracked cache), and each subentry has `config_entries/subentries/update` and
+  `/delete`, so per-item edit and delete are native. Rows are listed per entry
+  without grouping by type — one more reason the grouping belongs on the entry.
+- Subentry flows are reachable over REST too (`POST /api/config/config_entries/
+  subentries/flow` with `{"handler": [entry_id, subentry_type]}`), which is how
+  the add paths were exercised on the live instance without a browser.
 
 ## Why the index/reader split
 
-Descriptions are routing hints: they are in every prompt the set is enabled for,
-so they are capped and short. Bodies are read on demand, so they carry the full
-procedure at zero prompt cost. Bodies may contain Jinja, rendered **when read**,
-never in the index — live state in a skill costs nothing until that skill is
-used. (`homeassistant__render_template` already exists; the reader rendering
+Descriptions are routing hints: they are in every prompt the bundle is enabled
+for, so they are capped and short. Bodies are read on demand, so they carry the
+full procedure at zero prompt cost. Bodies may contain Jinja, rendered **when
+read**, never in the index — live state in a skill costs nothing until that skill
+is used. (`homeassistant__render_template` already exists; the reader rendering
 just saves the model a turn.)
 
-The set bounds the prompt cost; the read bounds the body cost. That pairing is
-the whole discipline, and it is why a set is the right unit to manage.
+The entry bounds the prompt cost; the read bounds the body cost. That pairing is
+the whole discipline.
 
 ## Storage
 
-Both kinds of row are config subentries, so they are edited in the UI, backed up
-by Home Assistant, and need no SSH, no file deploy, and no second store. A
-**set** holds a title and a routing description. A **skill** holds a slug derived
-from its title, a description, a body, and the id of the set it belongs to —
-that field is the whole of the grouping.
+Skills are config subentries, so they are edited in the UI, backed up by Home
+Assistant, and need no SSH, no file deploy, and no second store. A skill holds a
+slug derived from its name, a description, and a body. Its name is stored once,
+as the row title; `slug` is kept because the assistant reads skills by identifier
+and a name is not an identifier.
 
-Skills got rows of their own because Tony asked for a management flow that did
-not route through the set's reconfigure dialog, and because rows are what Home
-Assistant manages natively (`config_entries/subentries/update` and `/delete`).
-The cost is honest and known: the integration page lists rows without grouping
-them by set, so the set's own dialog renders the rows that point at it; deleting
-a set removes the skills in it (the listener drops rows whose set is gone, since
-nothing can read them). Skills stored inside a set's data by the first shape are
-moved into rows at setup; a set whose stored list holds anything invalid is left
-untouched rather than half-migrated, so nothing is ever stored twice.
+The entry's `api_id` is written once, at first setup, and never recomputed.
+Renaming an entry changes the label an assistant sees and re-offers the same API
+under the same id, so a selection made in an assistant's settings survives a
+rename. Two entries whose titles slug alike get different ids (the second takes
+its entry id as a suffix) instead of failing to register.
+
+Entries written in the earlier shapes are flattened at setup, before anything is
+offered: skills stored inside a set's data become rows; a row that still names a
+set has the stale field stripped; an empty set row is retired. A set whose stored
+list holds anything invalid is left untouched and reported, rather than
+half-migrated, so nothing is ever stored twice — what a broken skill should
+become is a human's call.
 
 The fork we deliberately took: review is UI-only, no `git diff`, and bodies ride
 in `.storage`. If bodies grow or review-by-diff matters, bodies move to a store
 (SQLite, as the banks do) with metadata left in the row. Nothing in the read path
-changes — `model.parse_set` is already the only reader.
+changes — `model.parse_bundle` is already the only reader.
 
 ## Bricks
 
-- **B1 — entry + skill-set subentry flow.** Done. A set is a subentry; names are
-  unique per entry; renaming renames the row everywhere.
-- **B2 — skill CRUD.** Done twice. First as dialogs inside the set's reconfigure
-  flow; then, after the first live run, as a subentry type of its own — Tony's
-  choice from the two shapes I could evidence ("not the most elegant" was the
-  brief). Add-skill is its own button, edit and delete are native row actions,
-  and the set field stays editable so a skill can move between sets. Separate
-  fields, validation naming the field that failed; a renamed skill follows its
-  new slug.
-- **B3 — the per-set API.** Done. Index prompt, one reader tool, render-on-read,
-  registry that re-syncs on add/remove/rename. The reader reads rows through a
-  provider rather than a snapshot: editing a skill or moving it between sets
-  touches no set row, so a stale list would offer a skill that has moved.
-- **B4 — deploy one real set through Janet.** Done on VM106 (the `homeassistant`
-  VM on Britannia, pve01), 2026-12-18: a
-  "Weather" set with one skill ("Weather today"), enabled on Janet. A voice turn
-  ("How's the forecast looking for tomorrow?") produced
-  `skills_read {skill: weather-today}` → the body rendered with live data
-  (`sun.sun` = above_horizon, next setting 22:13) → she then called
-  `homeassistant__GetLiveContext` naming the weather entity the skill pointed at.
-  The index reached the prompt, the read happened on demand, and the render was
-  real. What she did next was hers, not ours: she answered from the prior turn's
-  current conditions rather than fetching tomorrow's forecast — steering, not a
-  defect in the mechanism.
-- **B5 — agents authoring skills, and a review surface.** Deferred until B4 shows
-  what agents actually want to write.
+- **B1 — the entry and its rows.** Done, then simplified: the entry now names a
+  bundle and registers one API.
+- **B2 — skill CRUD.** Done. Each skill is a subentry: add-skill is its own
+  button, edit and delete are native row actions. Separate fields, validation
+  naming the field that failed; a renamed skill follows its new slug.
+- **B3 — the per-entry API.** Done. Index prompt, one reader tool, render-on-read,
+  a registry that re-syncs on rename. The reader reads rows live rather than from
+  a snapshot: authoring a skill touches nothing the API holds, so a cached list
+  would offer a skill that has since been edited or removed.
+- **B4 — deploy one real bundle through Janet.** Done on VM106 (the `homeassistant`
+  VM on Britannia, pve01), 2026-12-18: a "Weather" bundle with one skill
+  ("Weather today"), enabled on Janet. A voice turn ("How's the forecast looking
+  for tomorrow?") produced `skills_read {skill: weather-today}` → the body
+  rendered with live data (`sun.sun` = above_horizon, next setting 22:13) → she
+  then called `homeassistant__GetLiveContext` naming the weather entity the skill
+  pointed at. The index reached the prompt, the read happened on demand, and the
+  render was real. What she did next was hers, not ours: she answered from the
+  prior turn's current conditions rather than fetching tomorrow's forecast —
+  steering, not a defect in the mechanism.
+- **B5 — flatten.** Done in code, awaiting a live pass: the `skill_set` type is
+  gone, skills are subentries of the entry, one API per entry, and the
+  migration/orphan bookkeeping above replaces the rules that tracked sets.
+- **B6 — agents authoring skills, and a review surface.** Deferred until the next
+  live run shows what agents actually want to write.
 
 Deliberately not built: no shell or python runtime (skills name actions, they
 don't run code), no execution sandbox, no directory scanning, no per-agent
-binding, no `enabled` flag on the set (the API row is the switch).
+binding, no `enabled` flag on a skill (the API row is the switch), no set layer.
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 80 tests:
-model validation and slug rules, gathering rows by set and the orphan/migration
-rules, index composition (bodies absent), reference resolution, render-on-read
-with a real `HomeAssistant`, the reader's error paths and its live reads after an
-edit or a move, registry add/remove/rename and slug collisions, the house-
-keeping against a recording config-entry stand-in, the flow steps driven directly
-(`test_flow_steps.py` — a subentry flow needs only `handler`, a `context`
-carrying `source` and a hass whose `config_entries.async_get_known_entry`
-resolves the entry), the form schemas serialized exactly as core serializes them
-for the frontend, the template field accepting markdown-with-Jinja and rejecting
-Jinja that cannot parse, and a strings-completeness guard for both subentry
-types (every error and abort key has text, nothing unused, no angle brackets,
-every placeholder is one the flow supplies, and the limits stated in the messages
-are the limits the code enforces).
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 90 tests: model
+validation and slug rules, reading rows, the flattening plan, index composition
+(bodies absent), reference resolution, render-on-read with a real
+`HomeAssistant`, the reader's error paths and its live reads after an edit or a
+deletion, the registry's single API and its behaviour across a rename, the
+housekeeping against a recording config-entry stand-in (including the api_id
+being written once and a colliding second entry getting its own id), the flow
+steps driven directly (`test_flow_steps.py` — a subentry flow needs only
+`handler`, a `context` carrying `source` and a hass whose
+`config_entries.async_get_known_entry` resolves the entry), the form schemas
+serialized exactly as core serializes them for the frontend, the template field
+accepting markdown-with-Jinja and rejecting Jinja that cannot parse, and a
+strings-completeness guard (every error key has text, nothing unused, no angle
+brackets, every placeholder is one the flow supplies, and the limits stated in the
+messages are the limits the code enforces).
 
-Fixed after live click-throughs on VM106, 2026-12-18 — two defects, both in code
-no local test had reached:
+Fixed after live click-throughs on VM106, 2026-12-18 — three defects, none of
+them reachable by the tests that existed at the time:
 
 1. Submitting the add-skill form raised `AttributeError: 'Skill' object has no
-   attribute 'set'` at `_write_skill`: the stored dict was built by iterating the
-   stored key tuple through `getattr()` on the validated skill, and the set id is
-   not one of the skill's fields. The data is now written field by field.
+   attribute 'set'`: the stored dict was built by iterating the stored key tuple
+   through `getattr()` on the validated skill, and the set id is not one of the
+   skill's fields. The data is now written field by field.
 2. A skill that was added successfully then disappeared from the page — and the
    migrated skill too. `ConfigSubentry.data` is a `MappingProxyType`, which is a
    `Mapping` but **not** a `dict`, so every `isinstance(data, dict)` read saw an
-   empty row; an empty skill row looks like a skill with no set, which is what
-   the startup housekeeping deletes. Rows are now read through one mapping helper
-   (`model._data_of`). This also meant no set could ever offer a skill: the
-   reader would have found nothing to index.
+   empty row; an empty skill row looks like a skill with nothing in it, which is
+   what the startup housekeeping deletes. Rows are now read through one mapping
+   helper (`model._data_of`). This also meant no bundle could ever offer a skill:
+   the reader would have found nothing to index. Verified fixed on the live
+   instance: a skill created over REST survived `POST /api/config/config_entries/
+   entry/<id>/reload` and is present in `.storage/core.config_entries`.
+3. The skill form's "set" dropdown offered subentry ids, not names. That field
+   is gone with the set layer.
 
-The test fixtures now hold row data as `MappingProxyType`, exactly as core does,
-and edits in tests rebuild the row rather than mutate it (`conftest.replace_row`)
-because core's rows are immutable. The step tests — which did not exist when
-this shipped — cover the add path, each missing field naming itself, uniqueness
-within a set, and an edit that moves a row. The error mapping that picks which
-message a refusal shows matches the model's quoted field names exactly rather
-than loose words, and a missing description has its own message instead of the
-generic one.
+The test fixtures hold row data as `MappingProxyType`, exactly as core does, and
+edits in tests rebuild the row rather than mutate it (`conftest.replace_row`)
+because core's rows are immutable; `conftest.drop_field` builds a row without a
+key, which is what a cleanup writes. The error mapping that picks which message a
+refusal shows matches the model's quoted field names exactly rather than loose
+words, and a missing description has its own message instead of the generic one.
 
-The cost of the first live test being the only thing that caught the second
-defect: Tony's original "Weather today" skill was cleared from the set's legacy
-field by the migration and then deleted as a false orphan, so its text is gone
-from storage. It needs re-adding (or restoring from the trace captured earlier
-in this session).
-
-Checked on VM106 (the `homeassistant` VM on Britannia, pve01), 2026-12-18: the
-set's row appears in ha-local-openai's LLM
-API multi-select and Janet used it; the subentry dialogs rendered and were used to
-create the set and its skill; a body with Jinja rendered against real state.
+Also fixed on 2026-12-18, outside the code: brand assets (`icon.png`,
+`icon@2x.png`) had been deployed to `custom_components/brand/`. Core serves a
+custom integration's images from `Path(integration.file_path)/brand`
+(`components/brands/__init__.py`), so they belong inside the integration
+directory. A hash match on the deployed files proves disk state, not UI state —
+which is why "deployed" now means every affected path, checked.
 
 Still unproven:
 1. A body that cannot render (a template error at read time) reporting as a
    human-fixable message rather than poisoning the turn.
-2. Renaming a set leaving the old row gone and the new one selectable.
-3. Whether the template field's editor completes entity ids in a flow dialog
+2. Whether the template field's editor completes entity ids in a subentry dialog
    (core uses the selector in other integrations' flows; our own dialog is
    unconfirmed).
+3. The bundle's row appearing in ha-local-openai's LLM API multi-select under its
+   entry title, after this flattening. (It appeared for the per-set API before.)
+4. The brand icon rendering after a restart — the files are in the path core
+   reads, and nothing has observed it yet.
+5. Two bundles as two entries, end to end, including the id suffix on a title
+   collision.
 
-`manifest.json` requires 2026.12.0 and `single_config_entry`. No runtime deps.
+`manifest.json` requires 2026.12.0; `single_config_entry` was removed with the
+set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-Deployed to Britannia and proven end to end through Janet (B1–B4). Tests pass
-locally; no runtime code has been exercised on a live instance beyond that one
-set. Git has no remote and nothing is pushed — Gitea is Tony's call.
-
-Open design question, raised after the first live run: the management flow routes
-through the set's reconfigure dialog (a chooser, then one form per action). Two
-better shapes are available and both are used by core integrations — a menu in
-place of the dropdown, or each skill as its own subentry type so add/edit/delete
-are rows in the integration page. See the verified section above; the choice is
-Tony's, and the second one changes storage and the registry's read path.
+Flattened in code, 90 tests passing locally. Deployed to VM106 as the last
+commit before this change is pushed there; the live instance still holds the
+per-set build and one entry with a leftover set row, which the setup migration
+retires on the next start. Git has no remote and nothing is pushed — Gitea is
+Tony's call.

@@ -2,55 +2,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "Assist Skills",
-        "description": "Procedural knowledge for conversation assistants. After adding this integration, use \"Add skill set\" on the integration page to name a set and say what it covers, then \"Add skill\" to write procedures into it: a name, a short description the assistant routes on, and a procedure it reads when a task matches. Each set is offered separately in an assistant's OWN LLM API settings as \"Skills: Kitchen\" — select it there to give that assistant the set. Only the index of names and descriptions is in every prompt; a procedure is read when the assistant uses it, so skills cost nothing until they are needed. Skills describe how to do something and name the actions Home Assistant already performs; nothing here runs on its own.",
-        "data": {}
+        "title": "Add a bundle of skills",
+        "description": "Procedural knowledge for conversation assistants: how a thing is done here, written once so an assistant does it the same way every time. Name this bundle for what it covers, then use \"Add skill\" on the integration page to write procedures into it: a name, a short description the assistant routes on, and a procedure it reads when a task matches.\n\nSelect \"Skills: Kitchen\" in an assistant's OWN LLM API settings to give that assistant this bundle. Only the index of names and descriptions is in every prompt; a procedure is read when the assistant uses it, so skills cost nothing until they are needed. Skills describe how to do something and name the actions Home Assistant already performs; nothing here runs on its own. A second, separate bundle is a second entry of this integration.",
+        "data": {
+          "bundle_name": "Bundle name"
+        },
+        "data_descriptions": {
+          "bundle_name": "Up to 64 characters. This is the name on the row in each assistant's LLM API settings, so make it say what the bundle is for — \"Kitchen help\", \"Weather\", \"Paper machine\"."
+        }
       }
     },
-    "abort": {
-      "already_configured": "Assist Skills is already set up. Add skill sets and skills from the integration page, and select each set in an assistant's LLM API settings."
+    "error": {
+      "bundle_name_required": "The bundle needs a name — it is what the settings row and the assistant are shown.",
+      "bundle_name_too_long": "That name is over 64 characters. Name the bundle for what it covers; the detail belongs in the skills."
     }
   },
   "config_subentries": {
-    "skill_set": {
-      "entry_type": "Skill set",
-      "initiate_flow": {
-        "user": "Add skill set",
-        "reconfigure": "Rename or describe this set"
-      },
-      "step": {
-        "user": {
-          "title": "Add skill set",
-          "description": "A skill set is a group of procedures one assistant can be given — the weather, the household's routines, how to answer questions about the paper machine. Name it for what it covers. The description is optional and is shown to the assistant wherever this set is named, so it can tell whether to look here; one sentence is enough. Then add skills to it with \"Add skill\", and select \"Skills: Kitchen\" in the assistant's LLM API settings to enable it.",
-          "data": {
-            "set_name": "Skill set name",
-            "description": "What this set covers"
-          },
-          "data_descriptions": {
-            "set_name": "Up to 64 characters. This is the name on the row in each assistant's LLM API settings, so make it say what the set is for.",
-            "description": "Optional, and shown to the assistant wherever this set is named. Up to 200 characters. Say what kind of task belongs here, for example \"Routines for the household: recycling days, water heater, HVAC schedules\"."
-          }
-        },
-        "reconfigure": {
-          "title": "Rename or describe this set",
-          "description": "Renaming changes the row in each assistant's LLM API settings, so an assistant that had it selected will need to select it again. Skills are added, edited and deleted from the integration page as their own rows; moving a skill to another set is done in its edit dialog. Deleting this set removes the skills in it too.\n\nSkills in this set:\n{skills}",
-          "data": {
-            "set_name": "Skill set name",
-            "description": "What this set covers"
-          },
-          "data_descriptions": {
-            "set_name": "Up to 64 characters. This is the name on the row in each assistant's LLM API settings.",
-            "description": "Optional, and shown to the assistant wherever this set is named. Up to 200 characters."
-          }
-        }
-      },
-      "error": {
-        "set_name_required": "The set needs a name — it is what the assistant and the settings row are shown.",
-        "set_name_taken": "Another skill set already has that name. Each set is enabled by name, so they have to differ.",
-        "set_name_too_long": "That name is over 64 characters. Name the set for what it covers; the detail belongs in the skills.",
-        "description_too_long": "That description is over 200 characters. It is shown to the assistant wherever this set is named, so it stays a sentence about what the set covers."
-      }
-    },
     "skill": {
       "entry_type": "Skill",
       "initiate_flow": {
@@ -60,15 +27,13 @@
       "step": {
         "user": {
           "title": "Add a skill",
-          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. Choose the set it belongs to — an assistant reaches a skill only by being given that set. The name and the description are shown to the assistant on every turn where the set is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.",
+          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities, it never bundles them: refer to what Home Assistant already exposes — `script__weather_forecast`, a weather entity, `homeassistant__search_actions` — and the agent performs them.",
           "data": {
-            "set": "Skill set",
             "name": "Skill name",
             "description": "When to use it",
             "body": "Procedure"
           },
           "data_descriptions": {
-            "set": "The set this skill belongs to. If there is no set yet, add one with \"Add skill set\" first.",
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
             "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
@@ -76,15 +41,13 @@
         },
         "reconfigure": {
           "title": "Edit a skill",
-          "description": "You are editing {slug}. Change the name, the routing description, the procedure, or the set it belongs to. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn.",
+          "description": "You are editing {slug}. Change the name, the routing description, or the procedure. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn.",
           "data": {
-            "set": "Skill set",
             "name": "Skill name",
             "description": "When to use it",
             "body": "Procedure"
           },
           "data_descriptions": {
-            "set": "The set this skill belongs to. Moving it changes which assistants can reach it.",
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
             "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
@@ -92,10 +55,9 @@
         }
       },
       "error": {
-        "unknown_set": "No skill set was chosen. Add a set with \"Add skill set\" and choose it here — a skill reaches an assistant only through its set.",
         "name_required": "The skill needs a name — the assistant is shown it, and an identifier is derived from it.",
         "name_too_long": "That name is over 64 characters, too long to become an identifier. Name the skill briefly; the detail belongs in the procedure.",
-        "skill_name_taken": "Another skill in that set already has this name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
+        "skill_name_taken": "Another skill in this bundle already has this name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
         "description_required": "The skill needs a description of when to use it. That sentence is what the assistant routes on, so without one the skill is never chosen.",
         "description_too_long": "That description is over 200 characters. It is shown to the assistant on every turn, so it stays a sentence about when to use the skill.",
         "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",

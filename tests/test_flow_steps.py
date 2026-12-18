@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import asyncio
 
-from conftest import FakeEntry, make_set, make_skill
+from conftest import FakeEntry, make_skill
 
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 
-from ha_assist_skills.config_flow import SkillSubentryFlow
+from ha_assist_skills.config_flow import AssistSkillsConfigFlow, SkillSubentryFlow
 from ha_assist_skills.const import (
     CONF_BODY,
     CONF_DESCRIPTION,
@@ -29,12 +29,13 @@ from ha_assist_skills.const import (
     CONF_SET,
     CONF_SLUG,
     MAX_SKILL_DESCRIPTION,
+    MAX_SKILL_NAME,
     SUBENTRY_TYPE_SKILL,
 )
 
 
 class StubConfigEntries:
-    """The two lookups a subentry flow makes, plus the update it asks for."""
+    """The lookups a flow makes, plus the updates it asks for."""
 
     def __init__(self, entry: FakeEntry) -> None:
         self._entry = entry
@@ -72,57 +73,77 @@ def skill_flow(entry: FakeEntry, *, source: str = SOURCE_USER, subentry_id: str 
     return flow
 
 
-def one_set() -> FakeEntry:
-    return FakeEntry({"s1": make_set("s1", title="Weather")})
+def bundle_flow(entry: FakeEntry | None = None):
+    flow = AssistSkillsConfigFlow()
+    flow.context = {"source": SOURCE_USER}
+    flow.hass = StubHass(entry or FakeEntry({}))
+    return flow
+
+
+def bundle(title: str) -> FakeEntry:
+    return FakeEntry({}, title=title)
 
 
 GOOD = {
-    CONF_SET: "s1",
     CONF_NAME: "Weather Today",
     CONF_DESCRIPTION: "Use when asked about today's weather.",
     CONF_BODY: "Read the weather entity.",
 }
 
 
+# --- naming a bundle ---------------------------------------------------------
+
+
+def test_naming_a_bundle_creates_the_entry():
+    result = asyncio.run(bundle_flow().async_step_user({"bundle_name": "Weather"}))
+    assert result["type"] == "create_entry"
+    assert result["title"] == "Weather"
+    # The API id is written at setup, not here: the flow should not decide it.
+    assert result["data"] == {}
+
+
+def test_a_bundle_without_a_name_is_refused():
+    for submitted in ({"bundle_name": ""}, {"bundle_name": "   "}, {"bundle_name": None}):
+        result = asyncio.run(bundle_flow().async_step_user(submitted))
+        assert result["type"] == "form"
+        assert result["errors"] == {"base": "bundle_name_required"}
+
+
+def test_a_bundle_name_over_the_cap_is_refused():
+    result = asyncio.run(bundle_flow().async_step_user({"bundle_name": "x" * (MAX_SKILL_NAME + 1)}))
+    assert result["errors"] == {"base": "bundle_name_too_long"}
+
+
 # --- adding ------------------------------------------------------------------
 
 
 def test_adding_a_skill_stores_the_row_the_reader_needs():
-    """The exact contract the reader depends on: the set id, the derived slug,
-    and the two texts. This is the line that broke on the first live run."""
-    result = asyncio.run(skill_flow(one_set()).async_step_user(dict(GOOD)))
+    """The exact contract the reader depends on: the derived slug and the two
+    texts. This is the line that broke on the first live run."""
+    result = asyncio.run(skill_flow(bundle("Weather")).async_step_user(dict(GOOD)))
 
     assert result["type"] == "create_entry"
     assert result["title"] == "Weather Today"  # the row shows the name
-    assert result["data"][CONF_SET] == "s1"
     assert result["data"][CONF_SLUG] == "weather-today"
     assert result["data"][CONF_DESCRIPTION] == GOOD[CONF_DESCRIPTION]
     assert result["data"][CONF_BODY] == GOOD[CONF_BODY]
     # The name lives in the row title; storing it again is how the two drift.
     assert CONF_NAME not in result["data"]
+    # There is no group field left to fill in.
+    assert CONF_SET not in result["data"]
 
 
-def test_a_skill_can_be_added_without_any_set_and_says_so():
-    """The dialog is reachable from the domain page before a set exists. The form
-    stays open with its own message instead of an empty dropdown."""
-    entry = FakeEntry({})
-    result = asyncio.run(skill_flow(entry).async_step_user({**GOOD, CONF_SET: ""}))
-
-    assert result["type"] == "form"
-    assert result["errors"] == {"base": "unknown_set"}
-
-
-def test_a_set_id_that_is_not_there_is_refused():
-    """A hand-crafted or stale value cannot attach a skill to nothing."""
-    result = asyncio.run(skill_flow(one_set()).async_step_user({**GOOD, CONF_SET: "gone"}))
-    assert result["type"] == "form"
-    assert result["errors"] == {"base": "unknown_set"}
+def test_a_skill_can_be_added_to_an_empty_bundle():
+    """The entry exists before any skill does, and the first one has nothing to
+    conflict with."""
+    result = asyncio.run(skill_flow(bundle("Kitchen")).async_step_user(dict(GOOD)))
+    assert result["type"] == "create_entry"
 
 
 def test_a_missing_field_is_named_by_that_field():
     """Each failure has its own message; a generic one would leave the human
-    guessing which of the four boxes was wrong."""
-    entry = one_set()
+    guessing which of the three boxes was wrong."""
+    entry = bundle("Weather")
     for missing, reason in (
         (CONF_NAME, "name_required"),
         (CONF_DESCRIPTION, "description_required"),
@@ -138,48 +159,29 @@ def test_a_missing_field_is_named_by_that_field():
 def test_a_description_over_the_cap_is_named_as_the_description():
     long_description = "x" * (MAX_SKILL_DESCRIPTION + 1)
     result = asyncio.run(
-        skill_flow(one_set()).async_step_user({**GOOD, CONF_DESCRIPTION: long_description})
+        skill_flow(bundle("Weather")).async_step_user({**GOOD, CONF_DESCRIPTION: long_description})
     )
     assert result["errors"] == {"base": "description_too_long"}
 
 
-def test_a_name_already_used_in_the_set_is_refused():
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "k1": make_skill("k1", "s1", "Weather Today", body="existing"),
-        }
-    )
+def test_a_name_already_used_in_the_bundle_is_refused():
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="existing")})
     result = asyncio.run(skill_flow(entry).async_step_user(dict(GOOD)))
     assert result["errors"] == {"base": "skill_name_taken"}
 
 
-def test_the_same_name_is_allowed_in_a_different_set():
-    """Skills are unique within a set, not across the entry: two sets that each
-    cover the same word are legitimate."""
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "s2": make_set("s2", title="Garage"),
-            "k1": make_skill("k1", "s1", "Weather Today", body="existing"),
-        }
-    )
-    result = asyncio.run(
-        skill_flow(entry).async_step_user({**GOOD, CONF_SET: "s2"})
-    )
-    assert result["type"] == "create_entry"
+def test_a_name_that_would_become_another_skill_identifier_is_refused():
+    """Uniqueness is on the identifier the assistant reads, not the spelling."""
+    entry = FakeEntry({"k1": make_skill("k1", "weather today", body="existing")})
+    result = asyncio.run(skill_flow(entry).async_step_user(dict(GOOD)))
+    assert result["errors"] == {"base": "skill_name_taken"}
 
 
 # --- editing ----------------------------------------------------------------
 
 
 def test_editing_a_skill_rewrites_the_row_and_keeps_its_identity():
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "k1": make_skill("k1", "s1", "Weather Today", body="old"),
-        }
-    )
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
     result = asyncio.run(
         flow.async_step_reconfigure(
@@ -193,48 +195,40 @@ def test_editing_a_skill_rewrites_the_row_and_keeps_its_identity():
     assert row.title == "Weather Tomorrow"
     assert row.data[CONF_SLUG] == "weather-tomorrow"  # the identifier follows the name
     assert row.data[CONF_BODY] == "Read tomorrow."
-    assert row.data[CONF_SET] == "s1"
-
-
-def test_editing_moves_a_skill_to_another_set():
-    """This is the whole of moving: no set is touched, only the row's field."""
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "s2": make_set("s2", title="Garage"),
-            "k1": make_skill("k1", "s1", "Recycling Day", body="Check the calendar."),
-        }
-    )
-    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-    asyncio.run(flow.async_step_reconfigure({**GOOD, CONF_SET: "s2", CONF_NAME: "Recycling Day"}))
-
-    assert entry.subentries["k1"].data[CONF_SET] == "s2"
-
-
-def test_an_edit_that_chooses_a_set_that_is_not_there_is_refused():
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "k1": make_skill("k1", "s1", "Weather Today", body="old"),
-        }
-    )
-    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-    result = asyncio.run(flow.async_step_reconfigure({**GOOD, CONF_SET: "gone"}))
-    assert result["type"] == "form"
-    assert result["errors"] == {"base": "unknown_set"}
-    # Nothing was written: a refusal leaves the row as it was.
-    assert entry.subentries["k1"].data[CONF_BODY] == "old"
 
 
 def test_editing_a_skill_does_not_take_its_own_slug_as_a_conflict():
-    """Renaming to the same name is a no-op on the identifier, and saving an
-    unchanged row must not refuse because the row itself holds that slug."""
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "k1": make_skill("k1", "s1", "Weather Today", body="old"),
-        }
-    )
+    """Saving an unchanged row must not refuse because the row itself holds that
+    slug, and renaming to the same name is a no-op on the identifier."""
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
     result = asyncio.run(flow.async_step_reconfigure(dict(GOOD)))
     assert result["type"] == "abort"
+
+
+def test_the_edit_form_is_prefilled_with_the_skill_as_stored():
+    entry = FakeEntry(
+        {"k1": make_skill("k1", "Weather Today", description="d", body="old procedure")}
+    )
+    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+    result = asyncio.run(flow.async_step_reconfigure(None))
+
+    assert result["type"] == "form"
+    assert result["description_placeholders"]["slug"] == "weather-today"
+    # Core sets a prefill as `suggested_value` in the marker's description
+    # (data_entry_flow.add_suggested_values_to_schema), not as a default.
+    suggested = {
+        str(key): (key.description or {}).get("suggested_value")
+        for key in result["data_schema"].schema
+    }
+    assert suggested == {"name": "Weather Today", "description": "d", "body": "old procedure"}
+
+
+def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was():
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
+    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+    result = asyncio.run(flow.async_step_reconfigure({**GOOD, CONF_BODY: "   "}))
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "body_required"}
+    assert entry.subentries["k1"].data[CONF_BODY] == "old"

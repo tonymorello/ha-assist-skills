@@ -1,26 +1,26 @@
 """Assist Skills: procedural knowledge for Home Assistant assistants.
 
-The integration is added once. Skill sets and skills are added as subentries on
-that entry, and each set is registered as its own LLM API, which is what puts
-"Skills: Kitchen" in an assistant's LLM API settings as a checkbox. What is
+The integration is added once per bundle of skills — a config entry is the group,
+so two bundles are two entries. Each entry registers one LLM API, which is what
+puts "Skills: Kitchen" in an assistant's LLM API settings as a checkbox. What is
 enabled is decided there, not here: this integration holds no per-agent
 assignment.
 
-A set's prompt contribution is its index — skill names and descriptions only.
-Bodies are read on demand, through the set's reader tool, and are rendered with
-Jinja at that moment. So a skill can carry live state and still cost nothing
-until an assistant decides it applies.
+An entry's prompt contribution is its index — skill names and descriptions only.
+Bodies are read on demand, through the reader tool, and are rendered with Jinja
+at that moment. So a skill can carry live state and still cost nothing until an
+assistant decides it applies.
 
 Skills name capabilities, they never bundle them: a procedure refers to scripts,
 entities, or `homeassistant__search_actions`, and Home Assistant executes them.
 This integration runs nothing, which is why nothing here depends on shell access.
 
-Adding or renaming a set changes the API list, so the entry's update listener
-re-syncs it. Adding, editing or deleting a skill changes nothing offered: the API
-reads the skill rows live when a prompt is built. Two housekeeping steps ride
-along with that listener — skill rows whose set was deleted are removed, since
-nothing can read them, and skills stored inside a set's data by the earlier
-shape of this integration are moved into rows of their own.
+The API reads its rows live, so authoring a skill changes nothing offered. Only
+renaming an entry re-offers it, and under the same id: the id is written to the
+entry once, at first setup, so a rename cannot silently break an assistant's
+selection. An entry written in an older shape is brought up to this one on
+setup: skills stored inside a set, or rows still naming a set, are moved and
+cleaned, and set rows that carry nothing usable are dropped.
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import model
-from .const import CONF_SKILLS, DOMAIN, SUBENTRY_TYPE_SKILL
-from .llm_api import SetRegistry
+from .const import CONF_API_ID, CONF_BODY, CONF_DESCRIPTION, CONF_SLUG, DOMAIN
+from .llm_api import EntryAPIRegistry, api_id_for
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,22 +46,47 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
-async def _migrate_legacy_skills(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Move skills stored inside a set's data into rows of their own.
+def _ensure_api_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Give the entry an API id once, and keep it for the entry's whole life.
 
-    Done before the registry syncs, so no set is ever offered with an empty
-    index while its skills are sitting in the old field. A set whose stored list
-    holds anything invalid keeps that list as it is: a human decides what a
-    broken skill should become, not a migration.
+    The id is the bundle's title as a slug, which reads well in an assistant's
+    configuration; a second entry that would collide gets its own suffix rather
+    than failing to register.
     """
-    to_create, to_clean = model.plan_migration(entry)
+    api_id = api_id_for(entry)
+    if entry.data.get(CONF_API_ID) == api_id:
+        return api_id
 
-    for item in to_create:
+    taken = {
+        str(other.data.get(CONF_API_ID))
+        for other in hass.config_entries.entries
+        if other.domain == DOMAIN and other.entry_id != entry.entry_id
+    }
+    if api_id in taken:
+        api_id = f"{api_id}_{entry.entry_id[:8]}"
+
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_API_ID: api_id}
+    )
+    return api_id
+
+
+async def _migrate_entry_shape(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Bring an entry written in the older shape up to this one.
+
+    Done before the API is offered, so no bundle is ever presented with an empty
+    index while its skills are sitting in a legacy field. Anything the plan
+    refuses to move is reported rather than rewritten: what a broken skill should
+    become is a human's call.
+    """
+    plan = model.plan_migration(entry)
+
+    for item in plan.rows:
         try:
             hass.config_entries.async_add_subentry(
                 entry,
                 ConfigSubentry(
-                    subentry_type=SUBENTRY_TYPE_SKILL,
+                    subentry_type="skill",
                     title=item["title"],
                     data=MappingProxyType(item["data"]),
                     unique_id=None,
@@ -74,55 +99,70 @@ async def _migrate_legacy_skills(hass: HomeAssistant, entry: ConfigEntry) -> Non
                 err,
             )
 
-    for subentry_id in to_clean:
+    for subentry_id in plan.strip:
         subentry = entry.subentries.get(subentry_id)
         if subentry is None:
             continue
-        data = {key: value for key, value in subentry.data.items() if key != CONF_SKILLS}
-        hass.config_entries.async_update_subentry(entry, subentry, data=data)
+        data = {
+            key: value
+            for key, value in subentry.data.items()
+            if key in (CONF_SLUG, CONF_DESCRIPTION, CONF_BODY)
+        }
+        try:
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+        except (ValueError, HomeAssistantError) as err:
+            _LOGGER.error(
+                "Assist Skills could not clean the skill row %s: %s", subentry_id, err
+            )
 
-    if to_create or to_clean:
-        _LOGGER.info(
-            "Assist Skills moved %d stored skill(s) into their own rows", len(to_create)
-        )
-
-
-async def _drop_orphan_skills(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove skill rows whose set no longer exists.
-
-    Deleting a set deletes only the set. Leaving its skills behind would leave
-    rows that open an editor for a skill no assistant can reach, and a rename
-    would then hit a name collision with something invisible.
-    """
-    for subentry_id in model.orphan_skill_ids(entry.subentries.values()):
+    for subentry_id in plan.drop_sets:
         try:
             hass.config_entries.async_remove_subentry(entry, subentry_id)
         except (ValueError, HomeAssistantError) as err:
-            _LOGGER.error("Assist Skills could not remove an orphan skill: %s", err)
+            _LOGGER.error(
+                "Assist Skills could not remove the retired set row %s: %s",
+                subentry_id,
+                err,
+            )
+
+    for subentry_id in plan.keep_sets:
+        _LOGGER.error(
+            "Assist Skills left the retired set row %s alone: its stored skills "
+            "are not valid, and a human decides what they should become",
+            subentry_id,
+        )
+
+    if plan.rows or plan.strip or plan.drop_sets or plan.keep_sets:
+        _LOGGER.info(
+            "Assist Skills flattened an older entry: %d skill(s) moved, %d row(s) "
+            "cleaned, %d retired set row(s) removed",
+            len(plan.rows),
+            len(plan.strip),
+            len(plan.drop_sets),
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Offer one LLM API per skill set, and keep the offer in step with the entry."""
-    await _migrate_legacy_skills(hass, entry)
+    """Offer this entry's skills as one LLM API, and keep the offer in step."""
+    await _migrate_entry_shape(hass, entry)
+    _ensure_api_id(hass, entry)
 
-    registry = SetRegistry(hass, entry)
+    registry = EntryAPIRegistry(hass, entry)
     registry.sync()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = registry
 
     async def on_entry_change(hass: HomeAssistant, entry: ConfigEntry) -> None:
-        # Fires for subentry adds, removals and renames alike. Only sets change
-        # what is offered; sync() does nothing when they have not. Orphaned
-        # skill rows are dropped first so the sync reads the entry as it is.
-        await _drop_orphan_skills(hass, entry)
+        # Fires for subentry adds, removals and renames alike. Authoring a skill
+        # changes nothing offered; sync() only acts when the entry was renamed.
         registry.sync()
 
     entry.async_on_unload(entry.add_update_listener(on_entry_change))
-    entry.async_on_unload(registry.unregister_all)
+    entry.async_on_unload(registry.unregister)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload: the entry's unload hooks unregister the APIs it offered."""
+    """Unload: the entry's unload hooks unregister the API it offered."""
     registries: dict[str, Any] = hass.data.get(DOMAIN, {})
     registries.pop(entry.entry_id, None)
     return True

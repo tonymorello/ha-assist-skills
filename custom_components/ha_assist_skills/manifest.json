@@ -1,13 +1,16 @@
 {
   "domain": "ha_assist_skills",
   "name": "Assist Skills",
-  "after_dependencies": ["conversation"],
-  "codeowners": ["@tonymorello"],
+  "after_dependencies": [
+    "conversation"
+  ],
+  "codeowners": [
+    "@tonymorello"
+  ],
   "config_flow": true,
   "documentation": "https://gitea.sosaria.co/tonymorello/ha-assist-skills",
   "iot_class": "calculated",
   "min_ha_version": "2026.12.0",
   "requirements": [],
-  "single_config_entry": true,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

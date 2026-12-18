@@ -7,8 +7,8 @@ with no field form fails the request rather than the flow — the shape of the
 chain. So the schemas are serialized here, exactly as core does, before anyone
 opens the dialog.
 
-The step logic itself — refusal reasons, prefilled edits, moving a skill between
-sets — needs the real config-entry machinery; it is exercised on Britannia.
+The step logic itself — refusals, prefilled edits — needs the config-entry
+machinery and is exercised in test_flow_steps.py.
 """
 
 from __future__ import annotations
@@ -16,19 +16,16 @@ from __future__ import annotations
 import probatio
 import pytest
 import voluptuous as vol
-from conftest import make_set, make_skill, skill_dict, with_hass
+from conftest import skill_dict, with_hass
 
 from homeassistant.helpers import config_validation as cv
 
 from ha_assist_skills.config_flow import (
     AssistSkillsConfigFlow,
-    _SET_SCHEMA,
-    _set_choices,
-    _skill_schema,
+    _BUNDLE_SCHEMA,
+    _SKILL_SCHEMA,
 )
 from ha_assist_skills.model import stored_slug
-
-CHOICES = [{"value": "s1", "label": "Weather"}]
 
 
 def as_the_frontend_sees(schema) -> list:
@@ -54,43 +51,38 @@ def validate_through_the_field(schema, value):
 # --- what the integration page offers ----------------------------------------
 
 
-def test_both_kinds_of_row_are_offered_as_subentry_types():
-    """The two buttons on the integration page come from this mapping. Register
-    one type and the other has no way to exist."""
+def test_only_one_kind_of_row_is_offered():
+    """The buttons on the integration page come from this mapping. A second type
+    would be a second thing to explain, and the config entry is already the
+    group."""
     types = AssistSkillsConfigFlow.async_get_supported_subentry_types(object())
-    assert sorted(types) == ["skill", "skill_set"]
+    assert list(types) == ["skill"]
 
 
-# --- the set form ------------------------------------------------------------
+# --- the bundle form ---------------------------------------------------------
 
 
-def test_the_set_form_serializes():
-    fields = as_the_frontend_sees(_SET_SCHEMA)
+def test_the_bundle_form_asks_for_one_name():
+    fields = as_the_frontend_sees(_BUNDLE_SCHEMA)
     names = [f["name"] for f in fields]
-    assert names == ["set_name", "description"]
-    assert fields[0]["required"] is True  # a set without a name is nothing
-    assert fields[1]["required"] is False
+    assert names == ["bundle_name"]
+    assert fields[0]["required"] is True  # a bundle without a name has no label
 
 
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_skill_form_names_its_set_and_edits_the_body_as_a_template():
-    fields = as_the_frontend_sees(_skill_schema(CHOICES))
-    assert [f["name"] for f in fields] == ["set", "name", "description", "body"]
+def test_the_skill_form_has_three_fields_and_edits_the_body_as_a_template():
+    fields = as_the_frontend_sees(_SKILL_SCHEMA)
+    assert [f["name"] for f in fields] == ["name", "description", "body"]
     assert all(f["required"] is True for f in fields)
-
-    # A skill belongs to exactly one set, chosen from the ones that exist: an
-    # empty list here would be a form that can never be submitted correctly.
-    select = fields[0]["selector"]["select"]
-    assert select["options"] == CHOICES
-    assert select["multiple"] is False
+    assert fields[0]["type"] == "string"
+    assert fields[1]["type"] == "string"
 
     # The procedure is edited as a template, not a plain textarea: the frontend's
     # template editor completes entity ids and validates the Jinja while typing,
     # which is the only editor in 2026.12 that knows about entities.
-    assert fields[2]["type"] == "string"
-    assert fields[3]["selector"]["template"] == {}
+    assert fields[2]["selector"]["template"] == {}
 
 
 def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
@@ -101,8 +93,7 @@ def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
         "Sun state: {{ states('sun.sun') }}\n"
     )
     result = validate_through_the_field(
-        _skill_schema(CHOICES),
-        {"set": "s1", "name": "N", "description": "d", "body": body},
+        _SKILL_SCHEMA, {"name": "N", "description": "d", "body": body}
     )
     # What comes back is the template's own text: Home Assistant's Template
     # strips around it (helpers/template/__init__.py), so a procedure keeps its
@@ -115,8 +106,7 @@ def test_the_body_field_refuses_jinja_that_cannot_parse():
     """Broken Jinja is caught on the way in, not on the first turn that reads it."""
     with pytest.raises(vol.Invalid):
         validate_through_the_field(
-            _skill_schema(CHOICES),
-            {"set": "s1", "name": "N", "description": "d", "body": "{{ ('x'"},
+            _SKILL_SCHEMA, {"name": "N", "description": "d", "body": "{{ ('x'"}
         )
 
 
@@ -134,28 +124,6 @@ def test_the_field_codec_has_no_field_form_for_a_bare_callable():
     with pytest.raises(ValueError) as err:
         as_the_frontend_sees(broken)
     assert "unable to serialize" in str(err.value).lower()
-
-
-# --- the set picker in the skill form ----------------------------------------
-
-
-def test_the_picker_offers_set_ids_labelled_by_title_in_a_stable_order():
-    entry = object.__new__(type("E", (), {}))
-    entry.subentries = {
-        "s2": make_skill("s2", "x", "Not a set"),
-        "s1": make_set("s1", title="weather"),
-        "s3": make_set("s3", title="Paper Machine"),
-    }
-    assert _set_choices(entry) == [
-        {"value": "s3", "label": "Paper Machine"},
-        {"value": "s1", "label": "weather"},
-    ]
-
-
-def test_the_picker_is_empty_when_there_is_no_set_to_choose():
-    entry = object.__new__(type("E", (), {}))
-    entry.subentries = {}
-    assert _set_choices(entry) == []
 
 
 def test_reading_a_stored_slug_is_the_same_derivation_the_form_uses():

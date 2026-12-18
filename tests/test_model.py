@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import pytest
 from conftest import (  # noqa: F401
-    make_set,
+    drop_field,
+    legacy_set_row,
+    legacy_skill_pointing_at_a_set,
     make_skill,
     replace_row,
     skill_dict,
@@ -18,20 +20,21 @@ from conftest import (  # noqa: F401
 
 from ha_assist_skills.const import (
     CONF_NAME,
-    MAX_SET_DESCRIPTION,
+    CONF_SET,
+    CONF_SKILLS,
     MAX_SKILL_DESCRIPTION,
-    SUBENTRY_TYPE_SET,
+    MAX_SKILL_NAME,
+    SUBENTRY_TYPE_SET_LEGACY,
+    SUBENTRY_TYPE_SKILL,
 )
 from ha_assist_skills.model import (
     find_skill,
     index_text,
-    orphan_skill_ids,
-    parse_set,
+    parse_bundle,
     plan_migration,
     render_body,
-    sets_of,
     skill_record,
-    skills_for_set,
+    skills_of,
     slug_for,
     stored_slug,
     validate_skill,
@@ -56,48 +59,43 @@ def test_a_stored_skill_without_a_slug_still_resolves():
 
 
 def test_a_row_title_is_the_name():
-    row = make_skill("k1", "s1", "Weather Forecast", description="d", body="b")
+    row = make_skill("k1", "Weather Forecast", description="d", body="b")
     record = skill_record(row)
     assert record["name"] == "Weather Forecast"
-    assert record["set"] == "s1"
     assert stored_slug(record) == "weather-forecast"
 
 
 def test_a_row_without_a_title_falls_back_to_the_stored_name():
-    row = replace_row(make_skill("k1", "s1", "Ignored"), title="", **{CONF_NAME: "From Data"})
+    """Only a row written by the older shape has a name field beside its title."""
+    row = replace_row(make_skill("k1", "Ignored"), title="", **{CONF_NAME: "From Data"})
     assert skill_record(row)["name"] == "From Data"
 
 
-def test_sets_of_and_skills_for_set_only_read_their_own_type():
-    entry_sets = sets_of(
-        [
-            make_set("s1"),
-            make_skill("k1", "s1", "One"),
-            make_skill("k2", "s2", "Orphan"),
-        ]
-    )
-    assert list(entry_sets) == ["s1"]
-    # skills_for_set filters by the set it is asked about: a row pointing at a
-    # removed set belongs to nobody.
-    found = skills_for_set(
-        [
-            make_skill("k1", "s1", "One"),
-            make_skill("k2", "s2", "Two"),
-            make_set("s1"),
-        ],
-        "s1",
-    )
-    assert [r["name"] for r in found] == ["One"]
-
-
-def test_orphan_skill_ids_names_rows_whose_set_is_gone():
+def test_skills_of_reads_only_skill_rows():
     rows = [
-        make_set("s1"),
-        make_skill("k1", "s1", "Kept"),
-        make_skill("k2", "gone", "Orphan"),
-        make_skill("k3", "", "Orphan without a set"),
+        legacy_set_row("s1"),
+        make_skill("k1", "One"),
+        make_skill("k2", "Two"),
     ]
-    assert orphan_skill_ids(rows) == ["k2", "k3"]
+    assert [r["name"] for r in skills_of(rows)] == ["One", "Two"]
+
+
+def test_a_row_left_as_core_stores_it_is_read_in_full():
+    """The live symptom (VM106, 2026-12-18): a skill added from the UI vanished.
+
+    A `ConfigSubentry` holds its data as a `MappingProxyType`, which is a
+    `Mapping` but not a `dict`. Reading rows through `isinstance(data, dict)`
+    made every row look empty, and an empty row is exactly what a cleanup pass
+    throws away. The fixture wraps row data the way core does, so this fails if
+    any read goes back to assuming a dict.
+    """
+    from types import MappingProxyType
+
+    entry = weather_entry()
+    assert isinstance(entry.subentries["skill-a"].data, MappingProxyType)
+    records = skills_of(entry.subentries.values())
+    assert len(records) == 2
+    assert all(r["description"] and r["body"] for r in records)
 
 
 # --- validation --------------------------------------------------------------
@@ -130,6 +128,14 @@ def test_description_cap_is_enforced():
     assert any("paid for on every prompt" in e for e in errors)
 
 
+def test_name_cap_is_named_as_a_name_problem():
+    skill, errors = validate_skill(
+        {"name": "x" * (MAX_SKILL_NAME + 1), "description": "d", "body": "do it"}
+    )
+    assert skill is None
+    assert any("'name' is over" in e for e in errors)
+
+
 def test_body_is_required():
     skill, errors = validate_skill({"name": "Weather", "description": "Use it.", "body": "   "})
     assert skill is None
@@ -140,7 +146,7 @@ def test_duplicate_slug_is_refused():
     _, errors = validate_skill(
         {"name": "Weather", "description": "Use it.", "body": "do it"}, taken={"weather"}
     )
-    assert any("already a skill" in e for e in errors)
+    assert any("already a skill here" in e for e in errors)
 
 
 def test_a_non_mapping_is_reported_not_raised():
@@ -149,46 +155,48 @@ def test_a_non_mapping_is_reported_not_raised():
     assert errors == ["the skill is not a mapping"]
 
 
-# --- reading a set: bad skills are skipped and named -------------------------
+# --- reading a bundle: bad skills are skipped and named ----------------------
 
 
-def test_parse_set_keeps_the_good_skills_and_reports_the_bad():
-    skill_set, errors = parse_set(
-        make_set("s1"),
+def test_parse_bundle_keeps_the_good_skills_and_reports_the_bad():
+    bundle, errors = parse_bundle(
+        "Weather",
         [
             skill_dict("Weather Forecast"),
             {"name": "Broken", "description": ""},  # no description, no body
             "not even a mapping",
         ],
     )
-    assert [s.slug for s in skill_set.skills] == ["weather-forecast"]
+    assert [s.slug for s in bundle.skills] == ["weather-forecast"]
     # Each bad skill is named once per problem it has, so the human can fix it.
     assert len(errors) == 3
     assert any("Broken" in e for e in errors)
     assert any("not even a mapping" in e for e in errors)
 
 
-def test_parse_set_with_no_rows_is_an_empty_set_not_an_error():
-    skill_set, errors = parse_set(make_set("s1"), [])
-    assert skill_set.skills == []
+def test_parse_bundle_with_no_rows_is_an_empty_bundle_not_an_error():
+    bundle, errors = parse_bundle("Weather", [])
+    assert bundle.skills == []
     assert errors == []
+    assert bundle.title == "Weather"
 
 
-def test_oversized_set_description_is_dropped_with_a_warning():
-    subentry = make_set("s1", description="x" * (MAX_SET_DESCRIPTION + 1))
-    skill_set, errors = parse_set(subentry, [])
-    assert skill_set.description == ""
-    assert any("without it" in e for e in errors)
-    assert skill_set.title == "Weather"
+def test_two_skills_in_a_bundle_do_not_share_an_identifier():
+    bundle, errors = parse_bundle(
+        "Household",
+        [skill_dict("Recycling Day"), skill_dict("recycling day")],
+    )
+    assert [s.slug for s in bundle.skills] == ["recycling-day"]
+    assert any("already a skill here" in e for e in errors)
 
 
-# --- moving the old stored skills into rows ------------------------------------
+# --- moving an older entry into this shape ------------------------------------
 
 
 def test_migration_turns_stored_skills_into_rows():
     entry = _Entry(
         [
-            make_set(
+            legacy_set_row(
                 "s1",
                 legacy_skills=[
                     skill_dict("Weather Today", body="Read today."),
@@ -197,40 +205,67 @@ def test_migration_turns_stored_skills_into_rows():
             )
         ]
     )
-    to_create, to_clean = plan_migration(entry)
-    assert [item["title"] for item in to_create] == ["Weather Today", "Tomorrow"]
-    assert all(item["data"]["set"] == "s1" for item in to_create)
-    assert all(item["data"]["slug"] for item in to_create)
-    # Every skill moved, so the old field is cleared.
-    assert to_clean == ["s1"]
+    plan = plan_migration(entry)
+    assert [item["title"] for item in plan.rows] == ["Weather Today", "Tomorrow"]
+    # A row stores nothing but the procedure's parts: no name, no set.
+    assert all(item["data"].keys() <= {"slug", "description", "body"} for item in plan.rows)
+    assert all(item["data"]["slug"] for item in plan.rows)
+    assert plan.drop_sets == ["s1"]
 
 
 def test_migration_leaves_a_set_with_a_broken_skill_alone():
     entry = _Entry(
         [
-            make_set(
+            legacy_set_row(
                 "s1",
                 legacy_skills=[skill_dict("Good", body="do it"), {"name": "", "body": ""}],
             )
         ]
     )
-    to_create, to_clean = plan_migration(entry)
+    plan = plan_migration(entry)
     # Half-migrating would store "Good" twice, so nothing moves until a human
-    # fixes the broken one.
-    assert to_create == []
-    assert to_clean == []
+    # fixes the broken one, and the retired row stays for that human to see.
+    assert plan.rows == []
+    assert plan.keep_sets == ["s1"]
+    assert plan.drop_sets == []
 
 
 def test_migration_does_not_duplicate_a_slug_that_already_has_a_row():
     entry = _Entry(
         [
-            make_set("s1", legacy_skills=[skill_dict("Weather Today", body="Read today.")]),
-            make_skill("k1", "s1", "Weather Today", body="Already a row."),
+            legacy_set_row("s1", legacy_skills=[skill_dict("Weather Today", body="Read today.")]),
+            make_skill("k1", "Weather Today", body="Already a row."),
         ]
     )
-    to_create, to_clean = plan_migration(entry)
-    assert to_create == []
-    assert to_clean == []
+    plan = plan_migration(entry)
+    assert plan.rows == []
+    assert plan.keep_sets == ["s1"]
+
+
+def test_migration_strips_the_fields_this_shape_no_longer_writes():
+    """Rows written when skills pointed at a set still carry `set` and `name`."""
+    entry = _Entry(
+        [
+            legacy_skill_pointing_at_a_set("k1", "s1", "Weather Today", slug="weather-today"),
+            make_skill("k2", "Clean"),
+        ]
+    )
+    plan = plan_migration(entry)
+    assert plan.strip == ["k1"]
+    cleaned = drop_field(drop_field(entry.subentries["k1"], CONF_SET), CONF_NAME)
+    assert set(cleaned.data) == {"slug", "description", "body"}
+
+
+def test_migration_retires_an_empty_set_row():
+    entry = _Entry([legacy_set_row("s1", title="Weather", description="Anything about weather.")])
+    plan = plan_migration(entry)
+    assert plan.drop_sets == ["s1"]
+    assert plan.rows == []
+
+
+def test_migration_of_a_current_entry_does_nothing():
+    plan = plan_migration(weather_entry())
+    assert (plan.rows, plan.strip, plan.drop_sets, plan.keep_sets) == ([], [], [], [])
 
 
 class _Entry:
@@ -240,6 +275,8 @@ class _Entry:
 
     def __init__(self, rows) -> None:
         self.subentries = {row.subentry_id: row for row in rows}
+        self.title = "Weather"
+        self.data = {}
 
 
 # --- the index: names and descriptions, never bodies -------------------------
@@ -247,29 +284,25 @@ class _Entry:
 
 def test_index_names_skills_and_omits_bodies():
     rows = [
-        make_set("s1", title="Weather", description="Anything about weather or forecasts."),
         make_skill(
             "k1",
-            "s1",
             "Weather Forecast",
             description="Use when asked about current weather.",
             body="A long procedure that must not reach the prompt.",
         ),
     ]
-    skill_set, _ = parse_set(rows[0], skills_for_set(rows, "s1"))
-    index = index_text(skill_set)
+    bundle, _ = parse_bundle("Weather", skills_of(rows))
+    index = index_text(bundle)
 
     assert index.startswith("## Skills: Weather")
-    assert "Anything about weather or forecasts." in index
     assert "- weather-forecast: Use when asked about current weather." in index
     assert "must not reach the prompt" not in index
     assert "skill reader tool" in index  # how the assistant is told to read it
 
 
-def test_empty_set_says_so_instead_of_offering_nothing():
-    row = make_set("s1", title="Kitchen")
-    skill_set, _ = parse_set(row, skills_for_set([row], "s1"))
-    index = index_text(skill_set)
+def test_empty_bundle_says_so_instead_of_offering_nothing():
+    bundle, _ = parse_bundle("Kitchen", skills_of([]))
+    index = index_text(bundle)
     assert "## Skills: Kitchen" in index
     assert "no skills yet" in index
 
@@ -278,13 +311,13 @@ def test_empty_set_says_so_instead_of_offering_nothing():
 
 
 def test_find_skill_by_slug_then_by_name():
-    rows = [make_set("s1"), make_skill("k1", "s1", "Weather Forecast", description="d", body="b")]
-    skill_set, _ = parse_set(rows[0], skills_for_set(rows, "s1"))
-    assert find_skill(skill_set, "weather-forecast").slug == "weather-forecast"
-    assert find_skill(skill_set, "  Weather Forecast ").slug == "weather-forecast"
-    assert find_skill(skill_set, "WEATHER-FORECAST").slug == "weather-forecast"
-    assert find_skill(skill_set, "") is None
-    assert find_skill(skill_set, "something else") is None
+    rows = [make_skill("k1", "Weather Forecast", description="d", body="b")]
+    bundle, _ = parse_bundle("Weather", skills_of(rows))
+    assert find_skill(bundle, "weather-forecast").slug == "weather-forecast"
+    assert find_skill(bundle, "  Weather Forecast ").slug == "weather-forecast"
+    assert find_skill(bundle, "WEATHER-FORECAST").slug == "weather-forecast"
+    assert find_skill(bundle, "") is None
+    assert find_skill(bundle, "something else") is None
 
 
 # --- rendering: Jinja at read time, plain prose unchanged --------------------
@@ -322,24 +355,16 @@ def test_a_broken_template_raises_to_the_caller():
     with_hass(check)
 
 
-def test_subentry_types_match_the_flow_registration():
-    assert SUBENTRY_TYPE_SET == "skill_set"
+# --- the shape of the storage itself ------------------------------------------
 
 
-def test_a_row_read_as_core_reads_it_is_not_an_orphan():
-    """The live symptom (VM106, 2026-12-18): a skill added from the UI vanished.
+def test_the_only_row_type_is_skill():
+    assert SUBENTRY_TYPE_SKILL == "skill"
+    assert SUBENTRY_TYPE_SET_LEGACY == "skill_set"
 
-    A `ConfigSubentry` holds its data as a `MappingProxyType`, which is a
-    `Mapping` but not a `dict`. Reading rows through `isinstance(data, dict)`
-    made every row look empty, and a skill row with no visible set is exactly
-    what housekeeping deletes. The fixture wraps row data the way core does, so
-    this fails if any read goes back to assuming a dict.
-    """
-    from types import MappingProxyType
 
-    from ha_assist_skills.model import orphan_skill_ids, skills_for_set
-
-    entry = weather_entry()
-    assert isinstance(entry.subentries["skill-a"].data, MappingProxyType)
-    assert orphan_skill_ids(entry.subentries.values()) == []
-    assert len(skills_for_set(entry.subentries.values(), "set-1")) == 2
+def test_a_current_row_carries_no_grouping_field():
+    """`set` is a legacy key; nothing written by this shape should have it."""
+    row = make_skill("k1", "Weather Today")
+    assert CONF_SET not in row.data
+    assert CONF_SKILLS not in row.data
