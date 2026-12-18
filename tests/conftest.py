@@ -1,4 +1,4 @@
-"""Shared fixtures: skill sets as they are stored in config subentries."""
+"""Shared fixtures: sets and skills as they are stored in config subentries."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from ha_assist_skills.const import (  # noqa: E402
     CONF_BODY,
     CONF_DESCRIPTION,
     CONF_NAME,
+    CONF_SET,
     CONF_SKILLS,
     CONF_SLUG,
     SUBENTRY_TYPE_SET,
+    SUBENTRY_TYPE_SKILL,
 )
 
 
@@ -43,7 +45,7 @@ def with_hass(coro_fn):
 
 @dataclass
 class FakeSubentry:
-    """A skill set, as the config entry holds it: a title and its data."""
+    """A row as the config entry holds it: a type, a title, and its data."""
 
     subentry_id: str
     title: str
@@ -67,8 +69,9 @@ def skill_dict(
     body: str = "# Procedure\nDo the thing.",
     slug: str | None = None,
 ) -> dict[str, Any]:
-    """One stored skill. Omitting the slug is deliberate: a stored entry can
-    predate it, and reading must still work."""
+    """One skill as a plain record — the shape model.validate_skill accepts.
+    Omitting the slug is deliberate: a stored entry can predate it, and reading
+    must still work."""
     stored: dict[str, Any] = {
         CONF_NAME: name,
         CONF_DESCRIPTION: description,
@@ -83,10 +86,53 @@ def make_set(
     subentry_id: str,
     title: str = "Weather",
     description: str = "",
-    skills: list[dict[str, Any]] | None = None,
+    legacy_skills: list[dict[str, Any]] | None = None,
 ) -> FakeSubentry:
+    """A set row. `legacy_skills` is the pre-rows field, used by migration tests."""
+    data: dict[str, Any] = {CONF_DESCRIPTION: description}
+    if legacy_skills is not None:
+        data[CONF_SKILLS] = list(legacy_skills)
+    return FakeSubentry(subentry_id=subentry_id, title=title, data=data)
+
+
+def make_skill(
+    subentry_id: str,
+    set_id: str,
+    name: str,
+    description: str = "Use when the user asks about this.",
+    body: str = "# Procedure\nDo the thing.",
+    slug: str | None = None,
+) -> FakeSubentry:
+    """A skill row: its title is its name, and it points at its set."""
+    data: dict[str, Any] = {CONF_SET: set_id, CONF_DESCRIPTION: description, CONF_BODY: body}
+    if slug is not None:
+        data[CONF_SLUG] = slug
     return FakeSubentry(
         subentry_id=subentry_id,
-        title=title,
-        data={CONF_DESCRIPTION: description, CONF_SKILLS: list(skills or [])},
+        title=name,
+        data=data,
+        subentry_type=SUBENTRY_TYPE_SKILL,
+    )
+
+
+def weather_entry() -> FakeEntry:
+    """The shape of a working install: one set, two skills."""
+    return FakeEntry(
+        {
+            "set-1": make_set("set-1", "Weather", "Anything about the weather."),
+            "skill-a": make_skill(
+                "skill-a",
+                "set-1",
+                "Weather today",
+                "The outlook for today.",
+                "# Today\nRead the weather entity.",
+            ),
+            "skill-b": make_skill(
+                "skill-b",
+                "set-1",
+                "Tomorrow",
+                "The forecast for tomorrow.",
+                "# Tomorrow\nRead the forecast for tomorrow.",
+            ),
+        }
     )

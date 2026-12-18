@@ -82,25 +82,42 @@ the whole discipline, and it is why a set is the right unit to manage.
 
 ## Storage
 
-Simple for now: skills live in the subentry's data, so they are edited in the
-UI, backed up by Home Assistant, and need no SSH, no file deploy, and no second
-store. The slug is derived from the name with core's own slugify, so the
-identifier always follows what the assistant was shown.
+Both kinds of row are config subentries, so they are edited in the UI, backed up
+by Home Assistant, and need no SSH, no file deploy, and no second store. A
+**set** holds a title and a routing description. A **skill** holds a slug derived
+from its title, a description, a body, and the id of the set it belongs to —
+that field is the whole of the grouping.
+
+Skills got rows of their own because Tony asked for a management flow that did
+not route through the set's reconfigure dialog, and because rows are what Home
+Assistant manages natively (`config_entries/subentries/update` and `/delete`).
+The cost is honest and known: the integration page lists rows without grouping
+them by set, so the set's own dialog renders the rows that point at it; deleting
+a set removes the skills in it (the listener drops rows whose set is gone, since
+nothing can read them). Skills stored inside a set's data by the first shape are
+moved into rows at setup; a set whose stored list holds anything invalid is left
+untouched rather than half-migrated, so nothing is ever stored twice.
 
 The fork we deliberately took: review is UI-only, no `git diff`, and bodies ride
 in `.storage`. If bodies grow or review-by-diff matters, bodies move to a store
-(SQLite, as the banks do) with metadata left in the subentry. Nothing in the
-read path changes — `model.parse_set` is already the only reader.
+(SQLite, as the banks do) with metadata left in the row. Nothing in the read path
+changes — `model.parse_set` is already the only reader.
 
 ## Bricks
 
 - **B1 — entry + skill-set subentry flow.** Done. A set is a subentry; names are
   unique per entry; renaming renames the row everywhere.
-- **B2 — skill CRUD inside a set.** Done. Add / edit / delete one skill per
-  dialog, separate fields, validation naming the field that failed; a renamed
-  skill follows its new slug.
+- **B2 — skill CRUD.** Done twice. First as dialogs inside the set's reconfigure
+  flow; then, after the first live run, as a subentry type of its own — Tony's
+  choice from the two shapes I could evidence ("not the most elegant" was the
+  brief). Add-skill is its own button, edit and delete are native row actions,
+  and the set field stays editable so a skill can move between sets. Separate
+  fields, validation naming the field that failed; a renamed skill follows its
+  new slug.
 - **B3 — the per-set API.** Done. Index prompt, one reader tool, render-on-read,
-  registry that re-syncs on add/remove/rename and does nothing on content edits.
+  registry that re-syncs on add/remove/rename. The reader reads rows through a
+  provider rather than a snapshot: editing a skill or moving it between sets
+  touches no set row, so a stale list would offer a skill that has moved.
 - **B4 — deploy one real set through Janet.** Done on Britannia, 2026-12-18: a
   "Weather" set with one skill ("Weather today"), enabled on Janet. A voice turn
   ("How's the forecast looking for tomorrow?") produced
@@ -120,14 +137,17 @@ binding, no `enabled` flag on the set (the API row is the switch).
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 50 tests:
-model validation and slug rules, loud-per-skill parsing, index composition (bodies
-absent), reference resolution, render-on-read with a real `HomeAssistant`, the
-reader's error paths, registry add/remove/rename and slug collisions, the form
-schemas serialized exactly as core serializes them for the frontend, the template
-field accepting markdown-with-Jinja and rejecting Jinja that cannot parse, and a
-strings-completeness guard (every error and abort key has text, nothing unused,
-no angle brackets, every placeholder is one the flow supplies).
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 68 tests:
+model validation and slug rules, gathering rows by set and the orphan/migration
+rules, index composition (bodies absent), reference resolution, render-on-read
+with a real `HomeAssistant`, the reader's error paths and its live reads after an
+edit or a move, registry add/remove/rename and slug collisions, the form schemas
+serialized exactly as core serializes them for the frontend, the template field
+accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the house-
+keeping against a recording config-entry stand-in, and a strings-completeness
+guard for both subentry types (every error and abort key has text, nothing
+unused, no angle brackets, every placeholder is one the flow supplies, and the
+limits stated in the messages are the limits the code enforces).
 
 Checked on Britannia, 2026-12-18: the set's row appears in ha-local-openai's LLM
 API multi-select and Janet used it; the subentry dialogs rendered and were used to

@@ -1,20 +1,24 @@
-"""Skill sets and skills: the stored shape, its validation, the index, the read.
+"""Skills and skill sets: the stored shape, its validation, the index, the read.
 
-A skill set is a config subentry's data — a description and a list of skills.
-A skill is a display name, a slug derived from it, a short description, and a
-body: the markdown procedure the assistant follows. The description is what the
-assistant routes on and is in every prompt the set is enabled for; the body is
-read only when the assistant decides the skill applies. Bodies may contain
-Jinja, rendered at read time, so live state in a skill costs nothing until that
-skill is used.
+Both are config subentries. A **skill set** carries a title and a routing
+description, and is the unit an assistant enables. A **skill** carries a title
+(the display name), a slug derived from it, a short description, and a body: the
+markdown procedure the assistant follows. It names its set through `CONF_SET`.
+Giving skills their own rows is what makes add, edit and delete native instead
+of a dialog chain; the set's dialog lists what belongs to it.
+
+The description is what the assistant routes on and is in every prompt the set is
+enabled for; the body is read only when the assistant decides the skill applies.
+Bodies may contain Jinja, rendered at read time, so live state in a skill costs
+nothing until that skill is used.
 
 Skills name capabilities, they never bundle them. A procedure refers to what
 Home Assistant already exposes — `script__weather_forecast`, a weather entity,
 `homeassistant__search_actions` — so a skill keeps working when the underlying
 action is rewritten, and this integration executes nothing.
 
-Validation is loud per skill: a bad skill is reported with the field that
-failed and skipped; the rest of the set still loads.
+Validation is loud per skill: a bad skill is reported with the field that failed
+and skipped; the rest of the set still loads.
 """
 
 from __future__ import annotations
@@ -31,12 +35,15 @@ from .const import (
     CONF_BODY,
     CONF_DESCRIPTION,
     CONF_NAME,
+    CONF_SET,
     CONF_SKILLS,
     CONF_SLUG,
     MAX_SET_DESCRIPTION,
     MAX_SKILL_BODY,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_SLUG,
+    SUBENTRY_TYPE_SET,
+    SUBENTRY_TYPE_SKILL,
 )
 
 
@@ -125,8 +132,124 @@ def _label(raw: Any) -> str:
     return f"<{raw!r}>"
 
 
-def parse_set(subentry: Any) -> tuple[SkillSet, list[str]]:
-    """Read one set's stored data, skipping skills that are not valid.
+def skill_record(subentry: Any) -> dict[str, Any]:
+    """A skill subentry as a plain record: its title is its name.
+
+    The title is authoritative because it is what the integration page shows and
+    what an assistant is offered; `CONF_NAME` is only a fallback for a row whose
+    title was never set.
+    """
+    data = getattr(subentry, "data", None)
+    data = data if isinstance(data, dict) else {}
+    record = {
+        CONF_SET: data.get(CONF_SET),
+        CONF_NAME: getattr(subentry, "title", None) or data.get(CONF_NAME),
+        CONF_DESCRIPTION: data.get(CONF_DESCRIPTION),
+        CONF_BODY: data.get(CONF_BODY),
+        CONF_SLUG: data.get(CONF_SLUG),
+    }
+    return record
+
+
+def sets_of(subentries: Any) -> dict[str, Any]:
+    """The set subentries of an entry, by id."""
+    return {
+        sub.subentry_id: sub
+        for sub in subentries
+        if getattr(sub, "subentry_type", None) == SUBENTRY_TYPE_SET
+    }
+
+
+def skills_for_set(subentries: Any, set_id: str) -> list[dict[str, Any]]:
+    """The skill records belonging to one set, in subentry order."""
+    records = []
+    for sub in subentries:
+        if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
+            continue
+        data = getattr(sub, "data", None)
+        if not isinstance(data, dict) or data.get(CONF_SET) != set_id:
+            continue
+        records.append(skill_record(sub))
+    return records
+
+
+def orphan_skill_ids(subentries: Any) -> list[str]:
+    """Skill rows whose set no longer exists.
+
+    Deleting a set deletes only the set: its skills would otherwise keep being
+    read by nothing and edited from a row that points at a removed row. Removing
+    them is what keeps the page honest.
+    """
+    known = set(sets_of(subentries))
+    orphans = []
+    for sub in subentries:
+        if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
+            continue
+        data = getattr(sub, "data", None)
+        if not isinstance(data, dict) or data.get(CONF_SET) not in known:
+            orphans.append(sub.subentry_id)
+    return orphans
+
+
+def plan_migration(entry: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Skills to create as rows, and set ids whose stored list should be cleared.
+
+    The first shape of this integration kept skills inside the set's data. Each
+    valid one becomes a row of its own; a set with anything invalid in its list
+    keeps that list untouched, because rewriting a broken entry by hand is a
+    human's call rather than a migration's.
+    """
+    subentries = list(entry.subentries.values())
+    sets = sets_of(subentries)
+
+    existing_slugs: dict[str, set[str]] = {}
+    for sub in subentries:
+        if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
+            continue
+        data = getattr(sub, "data", None) or {}
+        slug = stored_slug(skill_record(sub))
+        if slug:
+            existing_slugs.setdefault(str(data.get(CONF_SET)), set()).add(slug)
+
+    to_create: list[dict[str, Any]] = []
+    to_clean: list[str] = []
+    for set_id, set_subentry in sets.items():
+        legacy = set_subentry.data.get(CONF_SKILLS)
+        if not isinstance(legacy, list) or not legacy:
+            continue
+        taken = set(existing_slugs.get(set_id, set()))
+        moved: list[dict[str, Any]] = []
+        whole = True
+        for raw in legacy:
+            skill, _ = validate_skill(raw, taken)
+            if skill is None:
+                whole = False
+                break
+            taken.add(skill.slug)
+            moved.append(
+                {
+                    "title": skill.name,
+                    "data": {
+                        CONF_SET: set_id,
+                        CONF_SLUG: skill.slug,
+                        CONF_DESCRIPTION: skill.description,
+                        CONF_BODY: skill.body,
+                    },
+                }
+            )
+        # A set whose list holds anything invalid is left as it is, in full:
+        # moving the good ones and leaving the bad would store some skills
+        # twice, and what a broken skill should become is a human's call.
+        if whole:
+            to_create.extend(moved)
+            to_clean.append(set_id)
+    return to_create, to_clean
+
+
+def parse_set(
+    subentry: Any, records: list[dict[str, Any]]
+) -> tuple[SkillSet, list[str]]:
+    """Read one set and its skill records, skipping skills that are not valid.
 
     Errors are returned rather than raised: a set with one bad skill still
     offers the skills that parse, and the caller logs what was dropped.
@@ -135,14 +258,7 @@ def parse_set(subentry: Any) -> tuple[SkillSet, list[str]]:
     errors: list[str] = []
     taken: set[str] = set()
 
-    raw_skills = subentry.data.get(CONF_SKILLS)
-    if raw_skills is None:
-        raw_skills = []
-    elif not isinstance(raw_skills, list):
-        errors.append(f"'{CONF_SKILLS}' is not a list; no skills were read")
-        raw_skills = []
-
-    for raw in raw_skills:
+    for raw in records:
         skill, skill_errors = validate_skill(raw, taken)
         for err in skill_errors:
             errors.append(f"Skill {_label(raw)}: {err}")

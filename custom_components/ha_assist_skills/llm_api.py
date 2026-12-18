@@ -34,6 +34,7 @@ from .model import (
     index_text,
     parse_set,
     render_body,
+    skills_for_set,
     slug_for,
 )
 
@@ -97,7 +98,11 @@ class SetAPI(llm.API):
     """One skill set, presented as an API an assistant can be given."""
 
     def __init__(
-        self, hass: HomeAssistant, subentry: Any, api_id: str | None = None
+        self,
+        hass: HomeAssistant,
+        subentry: Any,
+        records_provider: Callable[[], list[dict[str, Any]]],
+        api_id: str | None = None,
     ) -> None:
         super().__init__(
             hass=hass,
@@ -105,18 +110,22 @@ class SetAPI(llm.API):
             name=f"Skills: {subentry.title}",
         )
         self._subentry = subentry
+        # A callable, not a snapshot: skills are separate rows now, and a prompt
+        # built from a stale list would offer a skill the human has since moved
+        # away or renamed.
+        self._records = records_provider
 
     @override
     async def async_get_api_instance(
         self, llm_context: llm.LLMContext
     ) -> llm.APIInstance:
-        skill_set, errors = parse_set(self._subentry)
+        skill_set, errors = parse_set(self._subentry, self._records())
         for err in errors:
             _LOGGER.error("Assist Skills: %s", err)
 
         # An empty set stays visible with no tools: the assistant learns the
         # set exists and that a human has to fill it, rather than guessing.
-        tools = [] if not skill_set.skills else [ReadSkillTool(lambda: self._live_set())]
+        tools = [] if not skill_set.skills else [ReadSkillTool(self._live_set)]
         return llm.APIInstance(
             api=self,
             api_prompt=index_text(skill_set),
@@ -125,8 +134,8 @@ class SetAPI(llm.API):
         )
 
     def _live_set(self) -> SkillSet:
-        """Re-read the subentry: the reader must see edits made after the prompt."""
-        skill_set, _ = parse_set(self._subentry)
+        """Re-read the rows: the reader must see edits made after the prompt."""
+        skill_set, _ = parse_set(self._subentry, self._records())
         return skill_set
 
 
@@ -150,13 +159,23 @@ class SetRegistry:
         """The API ids currently offered to assistants, for logs and tests."""
         return [api_id for _, api_id, _ in self._apis.values()]
 
+    def _provider_for(self, subentry_id: str) -> Callable[[], list[dict[str, Any]]]:
+        """Read this set's skill rows as they are, not as they were.
+
+        Skills are separate subentries now, so a set's contents change without
+        anything happening to the set. Reading through the entry is what keeps
+        the API and the reader current without re-registering on every edit.
+        """
+        entry = self._entry
+        return lambda: skills_for_set(entry.subentries.values(), subentry_id)
+
     def sync(self) -> None:
         """Register sets that appeared, drop sets that went away or were renamed.
 
         Renaming changes both the id and the name shown to a human, so the old
         API is unregistered and a new one offered: an assistant that had the
         set selected loses it, which is the honest outcome of renaming it.
-        Content edits need nothing — the API reads its subentry live.
+        Adding or editing a skill needs nothing — the API reads the rows live.
         """
         wanted = {
             sub.subentry_id: sub
@@ -181,7 +200,10 @@ class SetRegistry:
                 api_id = f"{api_id}_{subentry_id[:8]}"
             try:
                 unregister = llm.async_register_api(
-                    self._hass, SetAPI(self._hass, sub, api_id=api_id)
+                    self._hass,
+                    SetAPI(
+                        self._hass, sub, self._provider_for(subentry_id), api_id=api_id
+                    ),
                 )
             except HomeAssistantError as err:
                 _LOGGER.error(
@@ -191,10 +213,17 @@ class SetRegistry:
             self._apis[subentry_id] = (sub.title, api_id, unregister)
             taken.add(api_id)
 
+        counts = {
+            title: len(skills_for_set(self._entry.subentries.values(), subentry_id))
+            for subentry_id, (title, _, _) in self._apis.items()
+        }
         _LOGGER.info(
             "Assist Skills offering %d set(s): %s",
             len(self._apis),
-            ", ".join(sorted(title for title, _, _ in self._apis.values())) or "(none)",
+            ", ".join(
+                sorted(f"{title} ({n} skill(s))" for title, n in counts.items())
+            )
+            or "(none)",
         )
 
     def unregister_all(self) -> None:

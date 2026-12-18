@@ -12,11 +12,13 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import FakeEntry, make_set, skill_dict, with_hass
+from conftest import FakeEntry, make_set, make_skill, with_hass
 
 from homeassistant.helpers import llm
 
+from ha_assist_skills.const import CONF_BODY, CONF_SET
 from ha_assist_skills.llm_api import SetAPI, SetRegistry, api_id_for
+from ha_assist_skills.model import skills_for_set
 
 
 class StubHass:
@@ -45,11 +47,35 @@ def context(assistant: str = "local_openai_compatible") -> llm.LLMContext:
     )
 
 
+def entry_with(*rows) -> FakeEntry:
+    return FakeEntry({row.subentry_id: row for row in rows})
+
+
+def api_for(entry: FakeEntry, set_id: str = "s1", hass=None) -> SetAPI:
+    """The set's API, reading its rows through the entry as core would."""
+    subentry = entry.subentries[set_id]
+    return SetAPI(
+        hass or stub_hass(),
+        subentry,
+        lambda: skills_for_set(entry.subentries.values(), set_id),
+    )
+
+
+def weather_rows() -> list:
+    return [
+        make_set("s1", title="Weather", description="Anything about weather or forecasts."),
+        make_skill(
+            "k1", "s1", "Weather Forecast", description="Use when asked about weather."
+        ),
+        make_skill("k2", "s1", "Severe Weather", description="Use when a storm is coming."),
+    ]
+
+
 # --- the set as an API -------------------------------------------------------
 
 
 def test_a_set_is_named_for_the_assistant_that_selects_it():
-    api = SetAPI(stub_hass(), make_set("s1", title="Weather"))
+    api = api_for(entry_with(make_set("s1", title="Weather")))
     assert api.id == "ha_assist_skills_weather"
     assert api.name == "Skills: Weather"
     assert api.requires_admin is False  # a voice assistant must be able to use it
@@ -61,18 +87,10 @@ def test_api_ids_come_from_the_title_and_survive_a_blank_one():
 
 
 def test_the_prompt_is_the_index_and_the_only_tool_is_the_reader():
-    subentry = make_set(
-        "s1",
-        title="Weather",
-        description="Anything about weather or forecasts.",
-        skills=[
-            skill_dict("Weather Forecast", description="Use when asked about weather."),
-            skill_dict("Severe Weather", description="Use when a storm is coming."),
-        ],
-    )
+    entry = entry_with(*weather_rows())
 
     async def build():
-        return await SetAPI(stub_hass(), subentry).async_get_api_instance(context())
+        return await api_for(entry).async_get_api_instance(context())
 
     instance = asyncio.run(build())
     assert [tool.name for tool in instance.tools] == ["skills_read"]
@@ -84,31 +102,47 @@ def test_the_prompt_is_the_index_and_the_only_tool_is_the_reader():
 
 
 def test_an_empty_set_is_still_visible_and_explains_itself():
+    entry = entry_with(make_set("s1", title="Kitchen"))
+
     async def build():
-        return await SetAPI(stub_hass(), make_set("s1", title="Kitchen")).async_get_api_instance(
-            context()
-        )
+        return await api_for(entry).async_get_api_instance(context())
 
     instance = asyncio.run(build())
     assert instance.tools == []
     assert "no skills yet" in instance.api_prompt
 
 
+def test_a_row_belonging_to_another_set_contributes_nothing_here():
+    """Skills reach an assistant only through their set — the row's `set` field
+    is the whole of the grouping, so a misplaced row is invisible, not leaked."""
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k1", "s2", "Recycling Day", description="When to put out bins."),
+    )
+
+    async def build():
+        return await api_for(entry).async_get_api_instance(context())
+
+    instance = asyncio.run(build())
+    assert "recycling-day" not in instance.api_prompt
+    assert instance.tools == []
+
+
 # --- the reader tool ---------------------------------------------------------
 
 
 def test_reading_a_skill_returns_its_rendered_body():
-    subentry = make_set(
-        "s1",
-        skills=[
-            skill_dict(
-                "Water heater",
-                description="Use when asked about hot water.",
-                body="The target is {{ 50 + 5 }} degrees.",
-            )
-        ],
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill(
+            "k1",
+            "s1",
+            "Water heater",
+            description="Use when asked about hot water.",
+            body="The target is {{ 50 + 5 }} degrees.",
+        ),
     )
-    api = SetAPI(stub_hass(), subentry)
+    api = api_for(entry)
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
@@ -127,8 +161,11 @@ def test_reading_a_skill_returns_its_rendered_body():
 
 def test_a_skill_is_found_by_its_name_too():
     """Models reach for the display name they were shown; both resolve."""
-    subentry = make_set("s1", skills=[skill_dict("Weather Forecast", description="d")])
-    api = SetAPI(stub_hass(), subentry)
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k1", "s1", "Weather Forecast", description="d"),
+    )
+    api = api_for(entry)
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
@@ -145,11 +182,8 @@ def test_a_skill_is_found_by_its_name_too():
 
 def test_an_unknown_skill_names_the_ones_that_exist():
     """The model needs the real list to correct itself, not a bare failure."""
-    subentry = make_set(
-        "s1",
-        skills=[skill_dict("Weather Forecast", description="d"), skill_dict("Rain", description="d")],
-    )
-    api = SetAPI(stub_hass(), subentry)
+    entry = entry_with(*weather_rows())
+    api = api_for(entry)
 
     async def call():
         instance = await api.async_get_api_instance(context())
@@ -162,12 +196,15 @@ def test_an_unknown_skill_names_the_ones_that_exist():
     result = asyncio.run(call())
     assert result.error is True
     assert "weather-forecast" in result.data["message"]
-    assert "rain" in result.data["message"]
+    assert "severe-weather" in result.data["message"]
 
 
 def test_a_broken_template_is_reported_as_a_human_problem():
-    subentry = make_set("s1", skills=[skill_dict("Broken", description="d", body="{{ 1 +")])
-    api = SetAPI(stub_hass(), subentry)
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k1", "s1", "Broken", description="d", body="{{ 1 +"),
+    )
+    api = api_for(entry)
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
@@ -184,12 +221,15 @@ def test_a_broken_template_is_reported_as_a_human_problem():
 
 
 def test_the_reader_sees_edits_made_after_the_prompt_was_built():
-    subentry = make_set("s1", skills=[skill_dict("Weather", description="d", body="old")])
-    api = SetAPI(stub_hass(), subentry)
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k1", "s1", "Weather", description="d", body="old"),
+    )
+    api = api_for(entry)
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
-        subentry.data["skills"] = [skill_dict("Weather", description="d", body="new")]
+        entry.subentries["k1"].data[CONF_BODY] = "new"
         return await instance.tools[0].async_call(
             hass,
             llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather"}),
@@ -200,18 +240,67 @@ def test_the_reader_sees_edits_made_after_the_prompt_was_built():
     assert result.data["body"] == "new"
 
 
+def test_a_skill_added_after_the_prompt_was_built_is_readable():
+    """Rows appear without anything happening to the set, and the reader must
+    still find them — the API reads rows live, not a snapshot. The set starts
+    with one skill because an empty set offers no reader at all."""
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k0", "s1", "Weather today", description="d", body="Read today."),
+    )
+    api = api_for(entry)
+
+    async def call(hass):
+        instance = await api.async_get_api_instance(context())
+        entry.subentries["k1"] = make_skill(
+            "k1", "s1", "Recycling Day", description="d", body="Check the calendar."
+        )
+        return await instance.tools[0].async_call(
+            hass,
+            llm.ToolInput(tool_name="skills_read", tool_args={"skill": "recycling-day"}),
+            context(),
+        )
+
+    result = with_hass(call)
+    assert result.error is False
+    assert result.data["body"] == "Check the calendar."
+
+
+def test_a_skill_moved_to_another_set_stops_being_readable_here():
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_set("s2", title="Garage"),
+        make_skill("k0", "s1", "Weather today", description="d", body="Read today."),
+        make_skill("k1", "s1", "Recycling Day", description="d", body="Check the calendar."),
+    )
+    api = api_for(entry)
+
+    async def call(hass):
+        instance = await api.async_get_api_instance(context())
+        entry.subentries["k1"].data[CONF_SET] = "s2"
+        return await instance.tools[0].async_call(
+            hass,
+            llm.ToolInput(tool_name="skills_read", tool_args={"skill": "recycling-day"}),
+            context(),
+        )
+
+    result = with_hass(call)
+    assert result.error is True
+    # The correction the assistant is given names only what is still here, so it
+    # does not reach for a skill that now belongs to another set.
+    listed = result.data["message"].split("Its skills are:")[-1]
+    assert "recycling-day" not in listed
+    assert "weather-today" in listed
+
+
 # --- the registry ------------------------------------------------------------
 
 
 def test_each_set_becomes_its_own_registered_api():
-    entry = FakeEntry(
-        {
-            "s1": make_set("s1", title="Weather"),
-            "s2": make_set("s2", title="Paper Machine"),
-            "other": SimpleNamespace(
-                subentry_id="other", subentry_type="not_a_set", title="x", data={}
-            ),
-        }
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_set("s2", title="Paper Machine"),
+        SimpleNamespace(subentry_id="other", subentry_type="not_a_set", title="x", data={}),
     )
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
@@ -228,20 +317,32 @@ def test_each_set_becomes_its_own_registered_api():
     assert llm._async_get_apis(hass) == {}
 
 
-def test_editing_skills_changes_nothing_in_the_api_list():
-    entry = FakeEntry({"s1": make_set("s1", title="Weather")})
+def test_skill_rows_do_not_appear_as_apis():
+    """Only sets are offered. A skill row is content, not a switch."""
+    entry = entry_with(
+        make_set("s1", title="Weather"),
+        make_skill("k1", "s1", "Weather Forecast", description="d"),
+    )
+    hass = stub_hass()
+    registry = SetRegistry(hass, entry)
+    registry.sync()
+    assert registry.registered == ["ha_assist_skills_weather"]
+
+
+def test_editing_or_adding_skills_changes_nothing_in_the_api_list():
+    entry = entry_with(make_set("s1", title="Weather"))
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
     registry.sync()
     before = list(registry.registered)
 
-    entry.subentries["s1"].data["skills"] = [skill_dict("Weather Forecast", description="d")]
+    entry.subentries["k1"] = make_skill("k1", "s1", "Weather Forecast", description="d")
     registry.sync()
     assert registry.registered == before
 
 
 def test_a_removed_set_is_unregistered():
-    entry = FakeEntry({"s1": make_set("s1", title="Weather"), "s2": make_set("s2", title="Garage")})
+    entry = entry_with(make_set("s1", title="Weather"), make_set("s2", title="Garage"))
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
     registry.sync()
@@ -253,7 +354,7 @@ def test_a_removed_set_is_unregistered():
 
 
 def test_a_renamed_set_is_offered_under_its_new_name_only():
-    entry = FakeEntry({"s1": make_set("s1", title="Weather")})
+    entry = entry_with(make_set("s1", title="Weather"))
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
     registry.sync()
@@ -265,9 +366,7 @@ def test_a_renamed_set_is_offered_under_its_new_name_only():
 
 
 def test_titles_that_slugify_alike_both_stay_selectable():
-    entry = FakeEntry(
-        {"s1": make_set("s1", title="Ice Maker"), "s2": make_set("s2", title="ice-maker")}
-    )
+    entry = entry_with(make_set("s1", title="Ice Maker"), make_set("s2", title="ice-maker"))
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
     registry.sync()
@@ -279,7 +378,7 @@ def test_titles_that_slugify_alike_both_stay_selectable():
 
 def test_registration_survives_a_bad_description_in_a_set():
     """The registry does not read descriptions; a malformed set still registers."""
-    entry = FakeEntry({"s1": make_set("s1", title="Weather")})
+    entry = entry_with(make_set("s1", title="Weather"))
     entry.subentries["s1"].data["description"] = 12345
     hass = stub_hass()
     registry = SetRegistry(hass, entry)

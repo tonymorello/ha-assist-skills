@@ -13,14 +13,21 @@ actually come from here.
 
 ## How it works
 
-1. Add the integration once, then add skill sets from its page.
-2. Add skills inside a set: a name, when to use it, and the procedure.
-3. Enable a set **in the assistant's own LLM API settings**, as
+1. Add the integration once.
+2. On its page, use **"Add skill set"** to name a set and say what it covers.
+   A set is the unit an assistant is given.
+3. Use **"Add skill"** to write procedures: choose the set, give a name, say when
+   to use it, and write the procedure. Each skill is a row of its own with Home
+   Assistant's native edit and delete; moving one to another set is an edit of
+   its set field. Deleting a set removes the skills in it.
+4. Enable a set **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 
 Only the set's index — names and descriptions — is in every prompt. A procedure
 is read when the assistant decides the skill applies, and is rendered then, so a
-procedure may contain Jinja templates over live state at no prompt cost.
+procedure may contain Jinja templates over live state at no prompt cost. The
+procedure is edited with Home Assistant's template editor, which completes entity
+ids and checks the Jinja as you type.
 
 ## Requirements
 
@@ -39,6 +46,7 @@ tests/           runs against core 2026.12
 
 ## Status
 
-Built and tested locally; not deployed. See `DESIGN.md` for the design, what has
-been verified against Home Assistant 2026.12, and what still needs a live
-instance.
+Deployed on Home Assistant 2026.12 and proven end to end through a voice
+assistant: the index reached the prompt, a skill was read on demand, and its
+Jinja rendered against live state. See `DESIGN.md` for the design, what has been
+verified against core, and what still needs a live click-through.
