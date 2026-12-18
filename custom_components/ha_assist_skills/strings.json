@@ -55,12 +55,12 @@
         },
         "capabilities": {
           "title": "What this skill may call",
-          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Add an action only for what that assistant cannot reach on its own — an action whose answer is a response, like a weather forecast.\n\nPick the actions. What the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Fields filled in while picking are not stored: the assistant supplies them. Submit with none picked to finish.",
+          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Add an action only for what that assistant cannot reach on its own — an action whose answer is a response, like a weather forecast.\n\nPick the actions. What the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Anything you fill in while picking is kept, and it is decided: that field or that target is no longer something the assistant can supply. Leave a field blank to leave it the assistant's to fill. Submit with none picked to finish.",
           "data": {
             "actions": "Actions this skill may call"
           },
           "data_descriptions": {
-            "actions": "Every action Home Assistant knows, searchable by name or by target. Each action picked becomes a tool named after the action itself — `weather.get_forecasts` is offered as `weather__get_forecasts` — so write it the same way in the procedure. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead. A capability that needs several steps together, or a value that must never vary, is a script."
+            "actions": "Every action Home Assistant knows, searchable by name or by target. Each action picked becomes a tool named after the action itself — `weather.get_forecasts` is offered as `weather__get_forecasts` — so write it the same way in the procedure. Fill in a target or a field when the answer should never vary; the assistant is then offered only what you left open. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead. A capability that needs several steps together is a script."
           }
         }
       },

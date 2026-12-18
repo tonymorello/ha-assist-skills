@@ -34,7 +34,7 @@ from homeassistant.helpers import config_validation as cv, llm
 from .const import CONF_API_ID, DOMAIN
 from .model import (
     SkillBundle,
-    all_actions,
+    all_grants,
     find_skill,
     index_text,
     parse_bundle,
@@ -135,7 +135,7 @@ class EntryAPI(llm.API):
         # the live registry: an edited skill changes what the assistant is offered
         # on its next prompt with no re-registration, and an action that stops
         # existing simply stops being offered.
-        tools.extend(grant_tools(self.hass, all_actions(bundle)))
+        tools.extend(grant_tools(self.hass, all_grants(bundle)))
         return llm.APIInstance(
             api=self,
             api_prompt=index_text(bundle),

@@ -56,11 +56,12 @@ from .const import (
     SUBENTRY_TYPE_SKILL,
 )
 from .model import (
-    action_configs,
+    Grant,
     action_owners,
+    grants_of_row,
     skill_record,
     stored_slug,
-    validate_actions,
+    validate_grants,
     validate_skill,
 )
 
@@ -191,7 +192,7 @@ class SkillSubentryFlow(_RefusingFlow):
         # Carried from the first step to the second: the flow object lives for
         # the whole dialog, so the skill being authored is not re-typed.
         self._draft: dict[str, Any] = {}
-        self._granted: list[Any] = []
+        self._granted: list[Grant] = []
 
     def _taken_slugs(self, exclude_id: str | None) -> set[str]:
         """Identifiers already used in this bundle, except the edited row's."""
@@ -329,7 +330,9 @@ class SkillSubentryFlow(_RefusingFlow):
         # value is passed back to the picker as suggested values, in the shape the
         # picker itself writes.
         self._granted = (
-            [] if exclude_id is None else list(self._get_reconfigure_subentry().data.get(CONF_ACTIONS) or [])
+            []
+            if exclude_id is None
+            else grants_of_row(self._get_reconfigure_subentry().data.get(CONF_ACTIONS))
         )
         return None
 
@@ -348,14 +351,15 @@ class SkillSubentryFlow(_RefusingFlow):
             return self.async_show_form(
                 step_id=step,
                 data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA, {"actions": action_configs(self._granted)}
+                    _CAPABILITY_SCHEMA,
+                    {"actions": [grant.as_config() for grant in self._granted]},
                 ),
             )
 
         owners = self._granted_action_owners(exclude_id)
-        actions, refused = validate_actions(user_input.get("actions"), owners)
+        grants, refused = validate_grants(user_input.get("actions"), owners)
         if refused:
-            # The reasons are exact phrases from validate_actions — the same seam
+            # The reasons are exact phrases from validate_grants — the same seam
             # _take_skill uses, matched rather than guessed at.
             action, why = next(iter(refused.items()))
             if why.startswith("already granted"):
@@ -374,31 +378,31 @@ class SkillSubentryFlow(_RefusingFlow):
                 granted_by=granted_by or "another skill",
             )
 
-        unknown = await self._unknown_actions(actions)
+        unknown = await self._unknown_actions([grant.action for grant in grants])
         if unknown:
             return self._refuse_with_reasons(
                 step, _CAPABILITY_SCHEMA, user_input, "action_unknown", unknown
             )
 
-        return self._write_row(actions, exclude_id)
+        return self._write_row(grants, exclude_id)
 
-    def _write_row(self, actions: list[str], exclude_id: str | None) -> SubentryFlowResult:
+    def _write_row(self, grants: list[Grant], exclude_id: str | None) -> SubentryFlowResult:
         """Store the skill and the actions it grants as this row."""
         skill = self._draft["skill"]
 
         # The row's data, written from the validated skill field by field.
         # `name` is deliberately absent: the row title is the name, and storing it
-        # twice is how the two would drift apart. The grants are ids — nothing
-        # else about them is stored, because nothing else was authored: a granted
-        # action's description, fields and target come from the registry at the
-        # moment the assistant is asked (tools.py).
+        # twice is how the two would drift apart. A grant is stored in the action
+        # editor's own shape, so re-opening the skill shows what was chosen; the
+        # action's description, fields and limits are not stored, because they
+        # come from the registry at the moment the assistant is asked (tools.py).
         data: dict[str, Any] = {
             CONF_SLUG: skill.slug,
             CONF_DESCRIPTION: skill.description,
             CONF_BODY: skill.body,
         }
-        if actions:
-            data[CONF_ACTIONS] = actions
+        if grants:
+            data[CONF_ACTIONS] = [grant.as_config() for grant in grants]
         if exclude_id is None:
             return self.async_create_entry(title=skill.name, data=data)
         # Replacing the data rather than updating it: an edit that removes every

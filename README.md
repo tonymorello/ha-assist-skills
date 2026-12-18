@@ -45,12 +45,13 @@ edited with Home Assistant's template editor, which completes entity ids and
 checks the Jinja as you type.
 
 Grants are checked when you save, against the actions Home Assistant actually has.
-Only the action's id is stored: what you filled in while picking it is dropped,
-because the assistant supplies those fields from what the action itself documents —
-a value that must never vary belongs in a script instead. One action may be granted
-by only one skill in a bundle; the second names it in its procedure. A skill grants
-at most 8 actions, because every grant is a tool in every prompt the bundle is
-enabled for.
+What you filled in while picking is kept, and it is decided: a field or a target you
+filled in is no longer something the assistant can supply, and the action is called
+with your value. A field you left blank stays the assistant's, filled from what the
+action itself documents. A capability that needs several steps together belongs in a
+script. One action may be granted by only one skill in a bundle; the second names it
+in its procedure. A skill grants at most 8 actions, because every grant is a tool in
+every prompt the bundle is enabled for.
 
 Tools are built when the assistant is asked, not when you save: editing a skill
 changes what is offered on the next prompt with no restart, and an action that

@@ -25,7 +25,7 @@ from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 from ha_assist_skills import config_flow as flow_module
 
 from ha_assist_skills.config_flow import AssistSkillsConfigFlow, SkillSubentryFlow
-from ha_assist_skills.model import validate_actions
+from ha_assist_skills.model import validate_grants
 from ha_assist_skills.const import (
     CONF_BODY,
     CONF_DESCRIPTION,
@@ -239,10 +239,12 @@ def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was():
 
 # --- a skill declaring a capability -------------------------------------------
 #
-# The capabilities step. A grant is an action id, picked from Home Assistant's own
-# picker, and nothing about it is typed — so what these checks cover is that the
-# id is stored and nothing else, that the registry's silence about an action stops
-# it being stored, and that an edit starts from what the row already grants.
+# The capabilities step. A grant is picked from Home Assistant's own picker and
+# nothing about it is typed — so what these checks cover is that the action is
+# stored with whatever was filled in while picking it (that being what the picker
+# shows again on an edit, and what the tool is called with), that the registry's
+# silence about an action stops it being stored, and that an edit starts from what
+# the row already grants.
 #
 # The registry lookup is stubbed to one carrying the two actions these checks use;
 # the real one needs a whole Home Assistant. Everything else — reading the shape
@@ -260,8 +262,8 @@ def registry(monkeypatch):
 
 
 # What an `ActionSelector` hands back: the action, plus whatever was filled in
-# while picking it. Only the id is of any use to us — the assistant supplies the
-# fields at call time, and a value that must never vary belongs in a script.
+# while picking it. What was filled in is kept and pinned (see model.Grant);
+# `response_variable` is script plumbing, not part of a capability.
 PICKED = [
     {
         "action": "weather.get_forecasts",
@@ -315,22 +317,31 @@ def test_the_skill_step_hands_over_to_the_capabilities_step():
     assert prefill_of(result)["actions"] == []
 
 
-def test_a_picked_action_is_stored_as_its_id_alone(registry):
-    """Nothing else is kept: the description, the fields and the target are read
-    from the registry when the assistant is asked, so storing what was typed into
-    the picker would be a second copy to keep in sync."""
+def test_a_picked_action_is_stored_with_what_was_filled_in(registry):
+    """The action's own description, fields and limits are read from the registry
+    when the assistant is asked, so nothing of those is stored. What the author
+    filled in is: it is their decision, and it is what the editor shows again."""
     result = add_skill(FakeEntry({}), grants=PICKED)
 
     assert result["type"] == "create_entry"
-    assert result["data"][CONF_ACTIONS] == ["weather.get_forecasts"]
+    assert result["data"][CONF_ACTIONS] == [
+        {
+            "action": "weather.get_forecasts",
+            "data": {"type": "twice_daily"},
+            "target": {"entity_id": "weather.khky"},
+        }
+    ]
     assert set(result["data"]) == {CONF_SLUG, CONF_DESCRIPTION, CONF_BODY, CONF_ACTIONS}
 
 
-def test_a_grant_written_as_plain_ids_is_stored_as_them(registry):
-    """The stored shape, submitted back by an edit or by anything that writes rows
-    programmatically."""
+def test_a_grant_written_as_plain_ids_is_stored_in_the_editors_shape(registry):
+    """Rows written before values were kept hold bare ids; an edit normalizes them
+    into what the editor reads, without inventing values for them."""
     result = add_skill(FakeEntry({}), grants=["light.turn_on", "weather.get_forecasts"])
-    assert result["data"][CONF_ACTIONS] == ["light.turn_on", "weather.get_forecasts"]
+    assert result["data"][CONF_ACTIONS] == [
+        {"action": "light.turn_on"},
+        {"action": "weather.get_forecasts"},
+    ]
 
 
 def test_no_grant_stores_no_key(registry):
@@ -390,7 +401,7 @@ def test_editing_a_row_is_not_a_collision_with_itself(registry):
     result = edit_skill(entry, "k1", grants=["weather.get_forecasts"])
 
     assert result["type"] == "abort"
-    assert entry.subentries["k1"].data[CONF_ACTIONS] == ["weather.get_forecasts"]
+    assert entry.subentries["k1"].data[CONF_ACTIONS] == [{"action": "weather.get_forecasts"}]
 
 
 def test_an_edit_starts_from_the_stored_grants(registry):
@@ -412,6 +423,43 @@ def test_an_edit_starts_from_the_stored_grants(registry):
     assert prefill_of(result)["actions"] == [{"action": "weather.get_forecasts"}]
 
 
+def test_an_edit_shows_the_target_that_was_chosen(registry):
+    """A target is the author's choice, so re-opening the skill must show it.
+
+    This is what the dialog got wrong the first time: the id came back and the
+    target did not, so the block looked empty and the next save would have taken
+    the choice away.
+    """
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Weather Today",
+                actions=[
+                    {
+                        "action": "weather.get_forecasts",
+                        "data": {"type": "twice_daily"},
+                        "target": {"entity_id": "weather.khky"},
+                    }
+                ],
+            )
+        }
+    )
+
+    async def run():
+        flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+        await flow.async_step_reconfigure(GOOD)
+        return await flow.async_step_capabilities(None)
+
+    assert prefill_of(asyncio.run(run()))["actions"] == [
+        {
+            "action": "weather.get_forecasts",
+            "data": {"type": "twice_daily"},
+            "target": {"entity_id": "weather.khky"},
+        }
+    ]
+
+
 def test_the_picker_shape_survives_the_round_trip(registry):
     """What the dialog prefills is what the picker submits, and what we store."""
     entry = FakeEntry({"k1": make_skill("k1", "Weather Today", actions=["weather.get_forecasts"])})
@@ -420,7 +468,7 @@ def test_the_picker_shape_survives_the_round_trip(registry):
         flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
         await flow.async_step_reconfigure(GOOD)
         shown = prefill_of(await flow.async_step_capabilities(None))["actions"]
-        assert validate_actions(shown, {})[0] == ["weather.get_forecasts"]
+        assert [g.action for g in validate_grants(shown, {})[0]] == ["weather.get_forecasts"]
         # The editor adds a second action to what it was shown, fields and all.
         picked = [
             {"action": "weather.get_forecasts"},
@@ -431,8 +479,8 @@ def test_the_picker_shape_survives_the_round_trip(registry):
     result = asyncio.run(run())
     assert result["type"] == "abort"
     assert entry.subentries["k1"].data[CONF_ACTIONS] == [
-        "weather.get_forecasts",
-        "light.turn_on",
+        {"action": "weather.get_forecasts"},
+        {"action": "light.turn_on", "data": {"brightness": 40}},
     ]
 
 

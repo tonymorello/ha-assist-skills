@@ -31,7 +31,8 @@ from ha_assist_skills.const import (
 )
 from ha_assist_skills.model import (
     action_ids_of_row,
-    action_configs,
+    Grant,
+    grants_of_row,
     action_owners,
     all_actions,
     find_skill,
@@ -45,7 +46,7 @@ from ha_assist_skills.model import (
     slug_for,
     stored_slug,
     validate_skill,
-    validate_actions,
+    validate_grants,
 )
 
 
@@ -389,8 +390,8 @@ def test_a_current_row_carries_no_grouping_field():
 WEATHER_ACTION = "weather.get_forecasts"
 
 
-def granted(*ids, owners=None):
-    return validate_actions(list(ids), owners)
+def granted(*items, owners=None):
+    return validate_grants(list(items), owners)
 
 
 def test_a_skill_with_no_grants_is_still_a_skill():
@@ -398,36 +399,80 @@ def test_a_skill_with_no_grants_is_still_a_skill():
     entities it is allowed to see."""
     skill, errors = validate_skill(skill_dict("Weather Today"), set())
     assert not errors
-    assert skill.actions == []
+    assert skill.grants == []
 
 
 def test_no_grants_in_any_shape_is_nothing_granted():
     for raw in (None, [], "", [""]):
-        ids, refused = validate_actions(raw)
-        assert ids == []
+        grants, refused = validate_grants(raw)
+        assert grants == []
         assert all(why for why in refused.values()) or not raw
 
 
 def test_an_action_id_is_accepted_as_written():
-    ids, refused = granted(WEATHER_ACTION)
-    assert ids == [WEATHER_ACTION]
+    grants, refused = granted(WEATHER_ACTION)
+    assert [g.action for g in grants] == [WEATHER_ACTION]
     assert not refused
 
 
-def test_a_grant_written_as_an_action_block_keeps_only_the_id():
-    """The capability editor hands back the action plus whatever was filled in
-    while picking it; the fields are the model's to supply at call time."""
-    ids, refused = granted(
+def test_what_was_filled_in_while_picking_is_kept():
+    """The capability editor hands back the action plus whatever was filled in.
+    Filling one in is the author deciding it, so it is kept and pinned."""
+    grants, refused = granted(
         {"action": WEATHER_ACTION, "data": {"type": "hourly"}, "target": {"entity_id": "weather.khky"}}
     )
-    assert ids == [WEATHER_ACTION]
+    assert grants == [
+        Grant(action=WEATHER_ACTION, data={"type": "hourly"}, target={"entity_id": "weather.khky"})
+    ]
     assert not refused
+
+
+def test_a_blank_field_stays_blank():
+    grants, _ = granted({"action": WEATHER_ACTION})
+    assert grants[0].data == {}
+    assert grants[0].target == {}
+
+
+def test_the_editors_own_shape_is_what_a_row_is_written_with():
+    """Re-opening a skill shows what was chosen, so a grant writes itself back in
+    the shape the editor reads."""
+    grant = Grant(WEATHER_ACTION, {"type": "hourly"}, {"entity_id": "weather.khky"})
+    assert grant.as_config() == {
+        "action": WEATHER_ACTION,
+        "data": {"type": "hourly"},
+        "target": {"entity_id": "weather.khky"},
+    }
+    assert Grant(WEATHER_ACTION).as_config() == {"action": WEATHER_ACTION}
+
+
+def test_the_script_noise_an_action_block_carries_is_not_kept():
+    """`alias`, `note`, `enabled`: nothing about a capability, and storing them
+    would only add fields nobody reads."""
+    grants, _ = granted(
+        {
+            "action": WEATHER_ACTION,
+            "alias": "forecast",
+            "note": "for the morning",
+            "enabled": False,
+            "response_variable": "fx",
+        }
+    )
+    assert grants[0].as_config() == {"action": WEATHER_ACTION}
+
+
+def test_a_row_written_before_targets_were_kept_still_reads():
+    """Rows hold bare ids from before values were kept; both shapes parse."""
+    assert grants_of_row([WEATHER_ACTION]) == [Grant(WEATHER_ACTION)]
+    assert grants_of_row([{"action": WEATHER_ACTION, "target": {"entity_id": "weather.khky"}}]) == [
+        Grant(WEATHER_ACTION, {}, {"entity_id": "weather.khky"})
+    ]
+    assert grants_of_row(["not-an-action", 7, {"target": {"entity_id": "weather.khky"}}]) == []
 
 
 def test_text_that_is_not_an_action_id_is_refused():
     for bad in ("weather", "weather get forecasts", "get_forecasts", "Weather.get", "weather.get_forecasts.extra", ""):
-        ids, refused = granted(bad)
-        assert ids == []
+        grants, refused = granted(bad)
+        assert grants == []
         assert bad in refused or repr(bad) in refused
 
 
@@ -441,14 +486,14 @@ def test_the_shape_rules_are_only_about_the_id():
 
 
 def test_a_value_that_is_not_text_is_refused():
-    ids, refused = granted(7)
-    assert ids == []
+    grants, refused = granted(7)
+    assert grants == []
     assert "7" in refused
 
 
 def test_the_same_action_picked_twice_grants_one_tool():
-    ids, refused = granted(WEATHER_ACTION, WEATHER_ACTION)
-    assert ids == [WEATHER_ACTION]
+    grants, refused = granted(WEATHER_ACTION, WEATHER_ACTION)
+    assert [g.action for g in grants] == [WEATHER_ACTION]
     assert not refused
 
 
@@ -503,7 +548,7 @@ def test_a_skill_gathers_the_actions_it_grants():
         set(),
     )
     assert not errors
-    assert skill.actions == [WEATHER_ACTION]
+    assert [g.action for g in skill.grants] == [WEATHER_ACTION]
 
 
 def test_a_skill_refuses_a_grant_another_skill_in_the_bundle_has():
@@ -570,19 +615,6 @@ def test_a_row_written_by_the_previous_shape_loses_its_declaration():
     plan = plan_migration(_Entry([legacy, make_skill("k2", "Clean")]))
     assert plan.strip == ["k1"]
     assert set(dict(legacy.data)) == {"slug", "description", "body", CONF_TOOLS_LEGACY}
-
-
-def test_a_grant_is_handed_to_the_picker_in_the_pickers_own_shape():
-    """`ha-selector-action` renders script actions, so a bare id shows nothing.
-
-    This is the shape an edit hands back: getting it wrong opens the dialog on an
-    empty list while the row still holds its grants.
-    """
-    assert action_configs([WEATHER_ACTION, "light.turn_on"]) == [
-        {"action": WEATHER_ACTION},
-        {"action": "light.turn_on"},
-    ]
-    assert action_configs([]) == []
 
 
 if __name__ == "__main__":  # pragma: no cover

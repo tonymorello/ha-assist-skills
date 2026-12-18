@@ -24,7 +24,7 @@ and skipped; the rest of the bundle still loads.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,19 +53,52 @@ from .const import (
 
 
 @dataclass(slots=True)
+class Grant:
+    """One action a skill may call, with whatever the author filled in.
+
+    The action's id is the grant; ``data`` and ``target`` are only what was set in
+    the action editor while picking it. Both are pinned: the assistant cannot
+    supply a field the skill has decided, and the call uses the author's value.
+    What was left blank stays the assistant's to fill, from what the action
+    documents. Nothing about a grant is typed, so nothing is duplicated here —
+    the tool's description, fields and limits still come from the registry
+    (see tools.py).
+    """
+
+    action: str
+    data: dict[str, Any] = field(default_factory=dict)
+    target: dict[str, Any] = field(default_factory=dict)
+
+    def as_config(self) -> dict[str, Any]:
+        """The grant in the shape Home Assistant's action editor writes and reads.
+
+        An editor handed a bare id shows nothing, so an edit would open on an
+        empty list and the skill's grants would look as though they had been lost.
+        Only ``action``, ``data`` and ``target`` are kept: the script noise an
+        action block may carry (``alias``, ``note``, ``enabled``, …) says nothing
+        about a capability.
+        """
+        config: dict[str, Any] = {"action": self.action}
+        if self.data:
+            config["data"] = dict(self.data)
+        if self.target:
+            config["target"] = dict(self.target)
+        return config
+
+
+@dataclass(slots=True)
 class Skill:
     """One procedure the assistant can read, and the actions it grants.
 
-    ``actions`` are ``domain.action`` ids and nothing more: the tool a grant
-    becomes is built from Home Assistant's own registry (see tools.py), so
-    granting a capability is a choice, not a document.
+    Each grant names an action and pins whatever the author filled in (see Grant);
+    the tool a grant becomes is built from Home Assistant's own registry.
     """
 
     slug: str
     name: str
     description: str
     body: str
-    actions: list[str] = field(default_factory=list)
+    grants: list[Grant] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -122,38 +155,51 @@ def is_action(value: str) -> bool:
     return bool(_ACTION_RE.fullmatch(value.strip()))
 
 
-def action_configs(ids: Iterable[str]) -> list[dict[str, str]]:
-    """Grant ids in the shape Home Assistant's own action editor writes.
+def _values(config: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """A grant's ``data`` or ``target``: kept when it is a mapping, else absent."""
+    value = config.get(key)
+    return dict(value) if isinstance(value, Mapping) else {}
 
-    The capability step hands the picker back what a row already grants, so it has
-    to be the picker's own shape rather than the ids: the editor takes a sequence
-    of script actions, each naming its action with an ``action`` key
-    (``helpers/service.py`` reads that key when it prepares a call). A bare string
-    is nothing the editor recognises, so an edit would open on an empty list and
-    the grants a skill already has would look as though they had been lost.
+
+def grants_of_row(raw: Any) -> list[Grant]:
+    """The grants a stored row holds, however invalid the rest of it is.
+
+    Rows written before targets were kept hold bare ids, and an action block with
+    no ``action`` key (a group, a condition) is not a capability. The form needs
+    these both to re-display what a skill grants and to refuse a second grant of
+    the same action: a half-written row still occupies what it names.
     """
-    return [{"action": action} for action in ids]
+    grants: list[Grant] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, Mapping):
+            named = str(item.get("action") or "")
+        elif isinstance(item, str):
+            named = item
+        else:
+            continue
+        named = named.strip()
+        if not is_action(named):
+            continue
+        config = item if isinstance(item, Mapping) else {}
+        grants.append(
+            Grant(
+                action=named,
+                data=_values(config, "data"),
+                target=_values(config, "target"),
+            )
+        )
+    return grants
 
 
 def action_ids_of_row(raw: Any) -> list[str]:
-    """The action ids a stored row grants, however invalid the rest of it is.
-
-    The form needs these to refuse a second grant of the same action: a
-    half-written row still occupies what it names, so a broken row must not make
-    that action look free.
-    """
-    ids: list[str] = []
-    for item in raw if isinstance(raw, list) else []:
-        named = str(item.get("action") if isinstance(item, Mapping) else item or "")
-        if is_action(named.strip()):
-            ids.append(named.strip())
-    return ids
+    """The action ids a stored row grants. See grants_of_row."""
+    return [grant.action for grant in grants_of_row(raw)]
 
 
-def validate_actions(
+def validate_grants(
     raw: Any, owners: Mapping[str, str] | None = None
-) -> tuple[list[str], dict[str, str]]:
-    """The actions a skill grants, and any that were refused.
+) -> tuple[list[Grant], dict[str, str]]:
+    """The grants a skill asked for, and any that were refused.
 
     Only the shape is decided here: an id must read ``domain.action``, a skill
     must stay within the limit, and an action another skill already grants is
@@ -161,17 +207,16 @@ def validate_actions(
     second grant says nothing new. Whether the action exists at all is decided by
     the config flow, which has the action registry.
 
-    A value from the capability editor arrives as a sequence of script actions: an
-    action plus whatever fields someone filled in while picking it. Those fields
-    are dropped, because the model supplies them from what the action itself
-    documents; a field that must never vary belongs in a script instead.
+    The values that come with an id are kept as they arrived, because filling one
+    in is the author deciding it. An action block with no fields is a grant of the
+    action alone.
     """
     if raw is None:
         return [], {}
     if not isinstance(raw, list):
         raw = [raw]
 
-    ids: list[str] = []
+    grants: list[Grant] = []
     refused: dict[str, str] = {}
     already = dict(owners or {})
     for item in raw:
@@ -185,16 +230,23 @@ def validate_actions(
         named = named.strip()
         if not is_action(named):
             refused[named or f"{item!r}"] = "not a 'domain.action' id"
-        elif named in ids:
+        elif any(grant.action == named for grant in grants):
             continue  # the same action picked twice grants one tool
         elif named in already:
             refused[named] = f"already granted by '{already[named]}'"
-        elif len(ids) >= MAX_ACTIONS_PER_SKILL:
+        elif len(grants) >= MAX_ACTIONS_PER_SKILL:
             refused[named] = f"a skill grants at most {MAX_ACTIONS_PER_SKILL} actions"
         else:
-            ids.append(named)
+            config = item if isinstance(item, Mapping) else {}
+            grants.append(
+                Grant(
+                    action=named,
+                    data=_values(config, "data"),
+                    target=_values(config, "target"),
+                )
+            )
             already[named] = ""  # claimed by this skill
-    return ids, refused
+    return grants, refused
 
 
 def validate_skill(
@@ -244,14 +296,14 @@ def validate_skill(
     elif slug and slug in taken:
         errors.append(f"'{slug}' is already a skill here")
 
-    actions, refused = validate_actions(raw.get(CONF_ACTIONS), owners)
+    grants, refused = validate_grants(raw.get(CONF_ACTIONS), owners)
     errors.extend([f"'{action}' is {why}" for action, why in refused.items()])
 
     if errors:
         return None, errors
     return (
         Skill(
-            slug=slug, name=name, description=description, body=body, actions=actions
+            slug=slug, name=name, description=description, body=body, grants=grants
         ),
         [],
     )
@@ -407,8 +459,8 @@ def parse_bundle(title: str, records: list[dict[str, Any]]) -> tuple[SkillBundle
             errors.append(f"Skill {_label(raw)}: {err}")
         if skill is not None:
             taken.add(skill.slug)
-            for action in skill.actions:
-                owners[action] = skill.name
+            for grant in skill.grants:
+                owners[grant.action] = skill.name
             skills.append(skill)
 
     return SkillBundle(title=title, skills=skills), errors
@@ -447,13 +499,22 @@ def tool_name(action_id: str) -> str:
     return action_id.replace(".", "__")
 
 
-def all_actions(bundle: SkillBundle) -> list[str]:
-    """Every action the bundle grants, in skill order, each once.
+def all_grants(bundle: SkillBundle) -> list[Grant]:
+    """Every grant of the bundle, in skill order, each action once.
 
     Unique by construction: parsing refuses an action another skill already
     grants, so the list is safe to hand to one API instance.
     """
-    return list(dict.fromkeys(a for skill in bundle.skills for a in skill.actions))
+    seen: dict[str, Grant] = {}
+    for skill in bundle.skills:
+        for grant in skill.grants:
+            seen.setdefault(grant.action, grant)
+    return list(seen.values())
+
+
+def all_actions(bundle: SkillBundle) -> list[str]:
+    """The action names the bundle grants — what the index and the form need."""
+    return [grant.action for grant in all_grants(bundle)]
 
 
 def index_text(bundle: SkillBundle) -> str:
@@ -467,7 +528,7 @@ def index_text(bundle: SkillBundle) -> str:
 
     lines = [_INDEX_HEADER.format(title=bundle.title)]
     lines.append(_ROUTING)
-    if any(skill.actions for skill in bundle.skills):
+    if any(skill.grants for skill in bundle.skills):
         grants = "\n".join(f"  - {tool_name(a)}" for a in all_actions(bundle))
         lines.append(_CAPABILITY_NOTE.format(grants=grants))
     lines.extend(f"- {skill.slug}: {skill.description}" for skill in bundle.skills)

@@ -1,7 +1,7 @@
 """Capabilities a skill grants, taken from what Home Assistant already documents.
 
-A skill stores the actions it grants and nothing else. Each action becomes a tool
-from the action's own entry in Home Assistant's service-description cache — the
+Each grant names an action and whatever the author filled in while picking it. The
+tool is built from the action's own entry in Home Assistant's service-description cache — the
 same source core's action tools read (`helpers/llm.py::ActionTool`): the fields
 are the action's fields, validated by the selectors the action declares. What the
 action acts on is passed as a `target`, which core resolves the way a script's
@@ -23,10 +23,12 @@ where they are needed, and both are stated rather than hidden:
   minus `supported_features`: the registry writes feature integers, the selector
   wants a different shape, and the action refuses an unsupported entity itself.
 
-One action per grant. A capability that needs several steps together, or a field
-that must never vary, is a script: Home Assistant exposes exposed scripts as tools
-on the Assist API by itself (`components/script/llm.py`), with its own code
-editor, `fields:` for parameters, and `return:` for the answer.
+What the author filled in is pinned: that field, or the target, is removed from
+what the assistant may supply, and the call uses the author's value. What was left
+blank stays the assistant's. A capability that needs several steps together is a
+script: Home Assistant exposes exposed scripts as tools on the Assist API by itself
+(`components/script/llm.py`), with its own code editor, `fields:` for parameters,
+and `return:` for the answer.
 
 Equality is the action id, so two bundles granting the same action collapse into
 one tool instead of two namespaced copies (`helpers/llm.py:570`).
@@ -43,6 +45,7 @@ from homeassistant.helpers import selector, service
 from homeassistant.helpers.llm import ActionTool, LLMContext, ToolInput, ToolResult
 
 from .const import DOMAIN
+from .model import Grant
 
 # The keys a target selector accepts in an entity filter. `supported_features` is
 # deliberately absent — see the module docstring.
@@ -91,17 +94,21 @@ def _field_text(field: str, config: dict[str, Any]) -> str:
     return field
 
 
-def _parameters(described: dict[str, Any] | None) -> probatio.Schema:
+def _parameters(described: dict[str, Any] | None, grant: Grant) -> probatio.Schema:
     """The action's fields, with the selectors it declares, plus its target.
 
     Built as one dict of markers — `probatio.Schema` is immutable — following core's
     `_get_cached_action_parameters`, which puts real selectors in a tool's
     parameters. This is the one place we add to what core gives: `target` lives
     beside `fields` in the registry and core's reader skips it.
+
+    Whatever the skill pinned is absent here on purpose. A field the assistant
+    cannot change is not offered: leaving it in the schema would invite a value
+    that the call then ignores, which reads to the model as a choice it made.
     """
     schema: dict[probatio.Marker, Any] = {}
     for field, config in ((described or {}).get("fields") or {}).items():
-        if not isinstance(config, dict):
+        if not isinstance(config, dict) or field in grant.data:
             continue
         text = _field_text(field, config)
         marker: probatio.Marker
@@ -115,7 +122,7 @@ def _parameters(described: dict[str, Any] | None) -> probatio.Schema:
             else probatio.Any(str, int, float, bool, list, dict)
         )
 
-    if (described or {}).get("target") is not None:
+    if (described or {}).get("target") is not None and not grant.target:
         config = _target_config(described)
         limits = [
             f"{key}: {'/'.join(str(v) for v in value) if isinstance(value, list) else value}"
@@ -129,7 +136,21 @@ def _parameters(described: dict[str, Any] | None) -> probatio.Schema:
     return probatio.Schema(schema)
 
 
-def _description(action_id: str, described: dict[str, Any] | None) -> str:
+def _pinned_text(grant: Grant) -> str:
+    """What the skill already decided, so the model does not look for it.
+
+    The values are written as the author left them: an entity id or an area id is
+    the thing the model needs to recognise, not a description of it.
+    """
+    decided = [f"{field}={value!r}" for field, value in grant.data.items()]
+    if grant.target:
+        decided.append(f"acts on {grant.target!r}")
+    if not decided:
+        return ""
+    return "Already decided by the skill, not yours to supply: " + ", ".join(decided) + "."
+
+
+def _description(grant: Grant, described: dict[str, Any] | None) -> str:
     """A description assembled from the action's own schema, for the actions that
     document nothing.
 
@@ -137,6 +158,7 @@ def _description(action_id: str, described: dict[str, Any] | None) -> str:
     leaves *when* to use it to the skill's procedure — which is the half only a
     human can write.
     """
+    action_id = grant.action
     parts = [f"Call {action_id}."]
     named: list[str] = []
     for field, config in ((described or {}).get("fields") or {}).items():
@@ -147,7 +169,7 @@ def _description(action_id: str, described: dict[str, Any] | None) -> str:
         named.append(f"{field}{hint}" if config.get("required") else f"{field}{hint} (optional)")
     if named:
         parts.append("Fields: " + ", ".join(named) + ".")
-    if (described or {}).get("target") is not None:
+    if (described or {}).get("target") is not None and not grant.target:
         parts.append("Pass what it acts on in 'target'.")
     if (described or {}).get("response") is not None:
         parts.append("The action's answer is returned in the result.")
@@ -158,8 +180,9 @@ class ActionGrantTool(ActionTool):
     """One action, offered as a tool with the parameters that action declares."""
 
     def __init__(
-        self, hass: HomeAssistant, action_id: str, described: dict[str, Any] | None
+        self, hass: HomeAssistant, grant: Grant, described: dict[str, Any] | None
     ) -> None:
+        action_id = grant.action
         domain, _, name = action_id.partition(".")
         super().__init__(hass, domain, name)
         # The tool belongs to this integration even though it performs another
@@ -167,10 +190,17 @@ class ActionGrantTool(ActionTool):
         # do not name their own integration (`components/llm/__init__.py:116`).
         self.integration = DOMAIN
         self._action_id = action_id
+        self._grant = grant
         self.title = name.replace("_", " ").title()
-        self.parameters = _parameters(described)
+        self.parameters = _parameters(described, grant)
         if not self.description:
-            self.description = _description(action_id, described)
+            self.description = _description(grant, described)
+        # Whether the action documents itself or not, a value the skill decided is
+        # absent from the parameters — so the model is told, rather than left to
+        # look for a field that is no longer there.
+        pinned = _pinned_text(grant)
+        if pinned:
+            self.description = f"{self.description} {pinned}"
 
     @override
     async def async_call(
@@ -206,7 +236,11 @@ class ActionGrantTool(ActionTool):
         return_response = (
             hass.services.supports_response(domain, name) is not SupportsResponse.NONE
         )
-        target = args.pop("target", None)
+        # The skill's own values first: the model cannot have supplied them, they
+        # are absent from the schema, and a field it was offered is untouched.
+        model_target = args.pop("target", None)
+        args = {**self._grant.data, **args}
+        target = self._grant.target or model_target or None
         try:
             result = await hass.services.async_call(
                 domain,
@@ -238,7 +272,7 @@ class ActionGrantTool(ActionTool):
         return hash(self._action_id)
 
 
-def grant_tools(hass: HomeAssistant, action_ids: Any) -> list[ActionGrantTool]:
+def grant_tools(hass: HomeAssistant, grants: Any) -> list[ActionGrantTool]:
     """Tools for the actions a bundle grants, built from the live registry.
 
     Built per API instance, so an edited skill changes what the assistant is
@@ -247,10 +281,15 @@ def grant_tools(hass: HomeAssistant, action_ids: Any) -> list[ActionGrantTool]:
     `async_call` says so plainly if the model still reaches for it.
     """
     tools: list[ActionGrantTool] = []
-    for action_id in dict.fromkeys(str(a) for a in action_ids or []):
+    seen: set[str] = set()
+    for grant in grants or []:
+        action_id = grant.action
+        if action_id in seen:
+            continue
+        seen.add(action_id)
         domain, _, name = action_id.partition(".")
         described = service.async_get_cached_service_description(hass, domain, name)
         if described is None and not hass.services.has_service(domain, name):
             continue
-        tools.append(ActionGrantTool(hass, action_id, described))
+        tools.append(ActionGrantTool(hass, grant, described))
     return tools

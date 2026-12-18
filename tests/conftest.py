@@ -151,10 +151,15 @@ def make_skill(
     description: str = "Use when the user asks about this.",
     body: str = "# Procedure\nDo the thing.",
     slug: str | None = None,
-    actions: list[str] | None = None,
+    actions: list[str] | list[dict[str, Any]] | None = None,
 ) -> FakeSubentry:
     """A skill row as this flow writes it: the title is the name, and the
-    identifier is stored beside the procedure's parts."""
+    identifier is stored beside the procedure's parts.
+
+    `actions` takes ids or the action-editor configs this flow now stores; a plain
+    id is also what a row written before targets were kept holds, so both shapes
+    stay reachable.
+    """
     data: dict[str, Any] = {
         CONF_SLUG: slug if slug is not None else slug_for(name),
         CONF_DESCRIPTION: description,

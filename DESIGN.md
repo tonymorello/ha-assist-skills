@@ -57,7 +57,7 @@ only row type is a skill.
 | Tool contracts, API registry, merging | `helpers/llm.py` — `async_register_api`, `API`, `APIInstance`, `MergedAPI` |
 | Enablement | the agent integration's multi-select, built from `llm.async_get_apis()` |
 | **Bundles** | config entries — the unit a human manages and an assistant enables |
-| **Granted actions** | a skill's `actions` list — ids only; the `llm.Tool` is built from core's action description at prompt time |
+| **Granted actions** | a skill's `actions` list — the action ids, plus any field or target the author filled in while picking (pinned); the `llm.Tool` is built from core's action description at prompt time |
 | **Skills** | config subentries of a bundle: add, edit, delete are native |
 | **The index + the reader** | one `llm.API` per entry |
 
@@ -116,22 +116,33 @@ read-only path produces. Enabling core's admin API instead would give an assista
 every action in the registry, and would fail the whole turn for a non-admin caller
 because `requires_admin` is checked on the *merged* API.
 
-So a skill grants the action it needs — and a grant is the action's id and nothing
-else. The capability step is Home Assistant's own `ActionSelector` over every
-action the system knows: searchable by name or by target, showing the action's real
-fields with their real controls. What you fill in while picking is not stored,
-because the assistant supplies those fields at call time; a value that must never
-vary belongs in a script. Nothing is typed about a capability: no name, no
-description, no parameter list, and therefore nothing to keep in sync when an
-integration changes its action.
+So a skill grants the action it needs. The capability step is Home Assistant's own
+`ActionSelector` over every action the system knows: searchable by name or by
+target, showing the action's real fields with their real controls. Nothing is typed
+about a capability — no name, no description, no parameter list, and therefore
+nothing to keep in sync when an integration changes its action.
+
+What the author filled in while picking is kept, and it is a decision: that field,
+or that target, is removed from what the assistant may supply and the action is
+called with the author's value. Leaving a field out leaves it the assistant's, taken
+from what the action documents. The rule is one thing in both directions — filled in
+means decided — and it is why the value cannot stay in the parameters: offering a
+field the call then overrides reads to the model as a choice it made. The description
+says what was decided instead, whether or not the action documents itself. A
+capability that needs several steps together, or a value that follows from state,
+is a script.
 
 An edit hands the picker back what the row already grants, in the picker's own
 shape — a sequence of script actions, each naming itself with an `action` key, the
-key core reads when it prepares a call (`helpers/service.py:275`). Storing ids is
-ours; showing them is the editor's, and `model.action_configs` is the seam between
-the two. Passing bare ids opens it on an empty list: the dialog shows no grants and
-no way to add one, while the row still holds them — the first edit of a granted
-skill would then take the grants away. That is why the round trip has a test.
+key core reads when it prepares a call (`helpers/service.py:275`). What we store and
+what the editor reads are the same shape, `Grant.as_config`, keeping only `action`,
+`data` and `target`: the script noise an action block may carry (`alias`, `note`,
+`enabled`, `response_variable`) says nothing about a capability. Rows written before
+values were kept hold bare ids and still parse (`model.grants_of_row`). Passing bare
+ids where the editor expects action blocks opens it on an empty list: the dialog
+shows no grants and no way to add one, while the row still holds them — the first
+edit of a granted skill would then take the grants away, and a target chosen in the
+picker would vanish on the next save. Both directions have tests.
 
 The tool is built when the assistant is asked, from the same cache
 `helpers/llm.py:789-848` reads (`async_get_cached_service_description`): the
@@ -245,8 +256,9 @@ changes — `model.parse_bundle` is already the only reader.
   gone, skills are subentries of the entry, one API per entry, and the
   migration/orphan bookkeeping above replaces the rules that tracked sets.
 - **B6 — granted actions.** Done in code: the capability step as core's own action
-  picker, ids stored and nothing else, tools built at prompt time from the
-  registry's cached description, a description assembled where the registry is
+  picker, the action stored with whatever the author filled in and those values
+  pinned — absent from the parameters and stated in the description — tools built at
+  prompt time from the registry's cached description, a description assembled where the registry is
   silent, the target passed through for core to resolve, responses asked for only
   where the action can answer, per-bundle uniqueness with the owner named, the
   action's own name as the tool name, equality so two bundles granting one action

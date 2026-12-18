@@ -21,11 +21,12 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import llm, service
 
-from ha_assist_skills.model import Skill, SkillBundle, all_actions, index_text, tool_name
+from ha_assist_skills.model import Grant, Skill, SkillBundle, all_actions, index_text, tool_name
 from ha_assist_skills.tools import (
     ActionGrantTool,
     _description,
     _parameters,
+    _pinned_text,
     _target_config,
     grant_tools,
 )
@@ -61,6 +62,11 @@ def wire(schema):
     return to_openapi(schema, custom_serializer=selector_serializer)
 
 DOCUMENTED = {**FORECASTS, "description": "Get forecasts from a weather service."}
+
+
+# A grant of that action with nothing pinned: the assistant supplies the field and
+# the target. Pins are tested where they matter.
+GRANT = Grant("weather.get_forecasts")
 
 
 def register(hass, domain="weather", name="get_forecasts", schema=None, supports=None, handler=None):
@@ -99,7 +105,7 @@ def granted(schema=FORECASTS, args=None, supports=None, handler=None):
 
     async def run(hass):
         register(hass, schema=schema, supports=supports, handler=handler)
-        tools = grant_tools(hass, ["weather.get_forecasts"])
+        tools = grant_tools(hass, [GRANT])
         return tools[0], await call_on(hass, tools[0], args or {})
 
     return with_hass(run)
@@ -114,7 +120,7 @@ def test_the_grant_is_offered_under_the_actions_own_name():
 
     async def run(hass):
         register(hass, schema=FORECASTS)
-        tools = grant_tools(hass, ["weather.get_forecasts"])
+        tools = grant_tools(hass, [GRANT])
         assert tools[0].name == "weather__get_forecasts"
         assert tools[0].title == "Get Forecasts"
         return True
@@ -128,7 +134,7 @@ def test_the_tool_is_attributed_to_this_integration():
 
     async def run(hass):
         register(hass, schema=FORECASTS)
-        assert grant_tools(hass, ["weather.get_forecasts"])[0].integration == "ha_assist_skills"
+        assert grant_tools(hass, [GRANT])[0].integration == "ha_assist_skills"
         return True
 
     assert with_hass(run)
@@ -137,7 +143,7 @@ def test_the_tool_is_attributed_to_this_integration():
 def test_the_parameters_are_the_actions_own_fields_and_its_target():
     """`target` is what core's parameter reader leaves out — without it the model
     has no way to say which entity the action reads."""
-    spec = wire(_parameters(FORECASTS))
+    spec = wire(_parameters(FORECASTS, GRANT))
     assert sorted(spec["properties"]) == ["target", "type"]
     assert spec["required"] == ["type"]
     assert spec["properties"]["type"]["enum"] == ["daily", "hourly", "twice_daily"]
@@ -148,13 +154,13 @@ def test_a_field_the_action_describes_keeps_its_own_text():
         "fields": {"entity": {"description": "the entity to read", "required": True}},
         "target": {},
     }
-    spec = wire(_parameters(described))
+    spec = wire(_parameters(described, GRANT))
     assert spec["properties"]["entity"]["description"] == "the entity to read"
 
 
 def test_a_field_with_no_text_is_described_by_the_values_it_offers():
     described = {"fields": {"type": {"required": True, "selector": {"select": {"options": ["a", "b"]}}}}}
-    spec = wire(_parameters(described))
+    spec = wire(_parameters(described, GRANT))
     assert spec["properties"]["type"]["description"] == "one of a, b"
 
 
@@ -163,15 +169,55 @@ def test_the_target_keeps_the_domain_the_action_limits_itself_to():
 
 
 def test_the_target_is_offered_as_a_target_with_its_description():
-    spec = wire(_parameters(FORECASTS))
+    spec = wire(_parameters(FORECASTS, GRANT))
     text = spec["properties"]["target"]["description"]
     assert "entity_id" in text and "weather" in text
+
+
+def test_a_field_the_skill_filled_in_is_not_offered():
+    """Offering it would invite a value the call then ignores, which reads to the
+    model as a choice it made."""
+    pinned = Grant("weather.get_forecasts", {"type": "twice_daily"})
+    spec = wire(_parameters(FORECASTS, pinned))
+    assert sorted(spec["properties"]) == ["target"]
+    assert spec.get("required", []) == []
+
+
+def test_a_target_the_skill_filled_in_is_not_offered():
+    pinned = Grant("weather.get_forecasts", {}, {"entity_id": "weather.khky"})
+    spec = wire(_parameters(FORECASTS, pinned))
+    assert sorted(spec["properties"]) == ["type"]
+
+
+def test_the_model_is_told_what_the_skill_decided():
+    """A field that vanished from the parameters has to be accounted for, whatever
+    the action's own description says — including when the action documents itself
+    well enough that we would otherwise copy that text untouched."""
+    decided = Grant("weather.get_forecasts", {"type": "twice_daily"}, {"entity_id": "weather.khky"})
+
+    async def run(hass):
+        register(hass, schema=DOCUMENTED)
+        documented = grant_tools(hass, [decided])[0]
+        assert documented.description.startswith("Get forecasts from a weather service.")
+        assert "Already decided by the skill" in documented.description
+
+        register(hass, schema=FORECASTS)
+        bare = grant_tools(hass, [decided])[0]
+        assert "type='twice_daily'" in bare.description
+        assert "weather.khky" in bare.description
+        return True
+
+    assert with_hass(run)
+
+
+def test_a_grant_with_nothing_filled_in_says_nothing_about_it():
+    assert _pinned_text(GRANT) == ""
 
 
 def test_an_action_that_documents_itself_is_offered_with_that_text():
     async def run(hass):
         register(hass, schema=DOCUMENTED)
-        assert grant_tools(hass, ["weather.get_forecasts"])[0].description == (
+        assert grant_tools(hass, [GRANT])[0].description == (
             "Get forecasts from a weather service."
         )
         return True
@@ -182,7 +228,7 @@ def test_an_action_that_documents_itself_is_offered_with_that_text():
 def test_an_action_that_documents_nothing_is_described_from_its_schema():
     """A tool the model cannot read cannot be chosen, and most actions carry no
     description server-side — so this is the normal path, not a fallback."""
-    text = _description("weather.get_forecasts", FORECASTS)
+    text = _description(GRANT, FORECASTS)
     assert "weather.get_forecasts" in text
     assert "one of daily, hourly, twice_daily" in text
     assert "'target'" in text
@@ -196,13 +242,37 @@ def test_optional_fields_are_named_as_optional():
             "effect": {"required": True, "selector": {"select": {"options": ["x", "y"]}}},
         }
     }
-    text = _description("light.turn_on", described)
+    text = _description(Grant("light.turn_on"), described)
     assert "brightness (optional)" in text
     assert "effect (one of x, y)" in text
 
 
 def test_an_action_with_nothing_in_the_registry_is_still_described():
-    assert _description("climate.set_temperature", None).startswith("Call climate.set_temperature.")
+    assert _description(Grant("climate.set_temperature"), None).startswith("Call climate.set_temperature.")
+
+
+def test_the_values_the_skill_decided_are_the_ones_the_action_is_called_with():
+    """The assistant supplies what was left open; the rest is the skill's."""
+    seen: list[dict] = []
+
+    async def handler(service_call):
+        # Core folds the target into the call's data; what matters is that the
+        # entity the author chose is the one the action sees.
+        seen.append(dict(service_call.data))
+        return {"forecast": []}
+
+    decided = Grant("weather.get_forecasts", {"type": "twice_daily"}, {"entity_id": "weather.khky"})
+
+    async def run(hass):
+        register(hass, schema=FORECASTS, handler=handler)
+        tool = grant_tools(hass, [decided])[0]
+        await call_on(hass, tool, {})
+        return True
+
+    assert with_hass(run)
+    # The author's target reaches the action as it was written; core resolves it
+    # from the call's data, which accepts an entity id as the editor stores it.
+    assert seen == [{"type": "twice_daily", "entity_id": "weather.khky"}]
 
 
 # --- calling it --------------------------------------------------------------
@@ -290,9 +360,9 @@ def test_an_action_that_is_gone_says_so_and_names_a_human():
     """A row can outlive the integration that provided its action; the assistant
     gets a sentence, not a traceback."""
     async def run(hass):
-        tools = grant_tools(hass, ["weather.get_forecasts"])  # nothing registered
+        tools = grant_tools(hass, [GRANT])  # nothing registered
         assert tools == []
-        tool = ActionGrantTool(hass, "weather.get_forecasts", None)
+        tool = ActionGrantTool(hass, GRANT, None)
         result = await call_on(hass, tool, {"type": "hourly"})
         assert result.error is True
         assert "weather.get_forecasts" in result.data["message"]
@@ -336,7 +406,7 @@ def test_granting_two_actions_builds_two_tools_in_order():
     async def run(hass):
         register(hass, schema=FORECASTS)
         register(hass, domain="light", name="turn_on", schema={"fields": {}})
-        tools = grant_tools(hass, ["light.turn_on", "weather.get_forecasts"])
+        tools = grant_tools(hass, [Grant("light.turn_on"), GRANT])
         assert [t.name for t in tools] == ["light__turn_on", "weather__get_forecasts"]
         return True
 
@@ -345,7 +415,7 @@ def test_granting_two_actions_builds_two_tools_in_order():
 
 def test_granting_skips_an_action_that_does_not_exist():
     async def run(hass):
-        assert grant_tools(hass, ["weather.gone"]) == []
+        assert grant_tools(hass, [Grant("weather.gone")]) == []
         return True
 
     assert with_hass(run)
@@ -357,10 +427,10 @@ def test_the_same_action_granted_twice_is_one_tool():
 
     async def run(hass):
         register(hass, schema=FORECASTS)
-        tools = grant_tools(hass, ["weather.get_forecasts", "weather.get_forecasts"])
+        tools = grant_tools(hass, [GRANT, GRANT])
         assert len(tools) == 1
-        assert tools[0] == ActionGrantTool(hass, "weather.get_forecasts", FORECASTS)
-        assert hash(tools[0]) == hash(ActionGrantTool(hass, "weather.get_forecasts", FORECASTS))
+        assert tools[0] == ActionGrantTool(hass, GRANT, FORECASTS)
+        assert hash(tools[0]) == hash(ActionGrantTool(hass, GRANT, FORECASTS))
         return True
 
     assert with_hass(run)
@@ -369,8 +439,8 @@ def test_the_same_action_granted_twice_is_one_tool():
 def test_a_different_action_is_a_different_tool():
     async def run(hass):
         register(hass, schema=FORECASTS)
-        assert ActionGrantTool(hass, "weather.get_forecasts", FORECASTS) != ActionGrantTool(
-            hass, "light.turn_on", None
+        assert ActionGrantTool(hass, GRANT, FORECASTS) != ActionGrantTool(
+            hass, Grant("light.turn_on"), None
         )
         return True
 
@@ -391,7 +461,7 @@ def test_another_kind_of_tool_is_not_equal_to_ours():
 
     async def run(hass):
         register(hass, schema=FORECASTS)
-        assert ActionGrantTool(hass, "weather.get_forecasts", FORECASTS) != Other()
+        assert ActionGrantTool(hass, GRANT, FORECASTS) != Other()
         return True
 
     assert with_hass(run)
@@ -404,7 +474,7 @@ def test_the_index_names_a_grant_by_the_name_the_tool_is_offered_under():
 
     async def run(hass):
         register(hass, schema=FORECASTS)
-        tool = grant_tools(hass, ["weather.get_forecasts"])[0]
+        tool = grant_tools(hass, [GRANT])[0]
         assert tool_name("weather.get_forecasts") == tool.name
         return True
 
@@ -415,13 +485,13 @@ def test_a_bundle_naming_the_same_action_in_two_skills_offers_it_once():
     bundle = SkillBundle(
         title="Weather",
         skills=[
-            Skill(slug="today", name="Today", description="d", body="b", actions=["weather.get_forecasts"]),
+            Skill(slug="today", name="Today", description="d", body="b", grants=[GRANT]),
             Skill(
                 slug="tomorrow",
                 name="Tomorrow",
                 description="d",
                 body="b",
-                actions=["weather.get_forecasts"],
+                grants=[GRANT],
             ),
         ],
     )
@@ -433,7 +503,7 @@ def test_the_index_explains_grants_only_when_there_are_some():
     assert "grant" not in index_text(plain)
     granted_bundle = SkillBundle(
         title="x",
-        skills=[Skill(slug="a", name="A", description="d", body="b", actions=["weather.get_forecasts"])],
+        skills=[Skill(slug="a", name="A", description="d", body="b", grants=[GRANT])],
     )
     index = index_text(granted_bundle)
     assert "weather__get_forecasts" in index
