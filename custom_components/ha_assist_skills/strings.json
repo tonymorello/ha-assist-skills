@@ -27,16 +27,18 @@
       "step": {
         "user": {
           "title": "Add a skill",
-          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities, it never bundles them: refer to what Home Assistant already exposes — `script__weather_forecast`, a weather entity, `homeassistant__search_actions` — and the agent performs them.",
+          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities rather than bundling them: refer to what Home Assistant already exposes — `weather.get_forecasts`, `script.morning_report`, `homeassistant__search_actions` — and the agent performs them. If the assistant you use cannot reach an action by itself, declare it under Tools: that gives this bundle one thing to call, and nothing else gains it.",
           "data": {
             "name": "Skill name",
             "description": "When to use it",
-            "body": "Procedure"
+            "body": "Procedure",
+            "tools": "Tools (optional)"
           },
           "data_descriptions": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters.",
+            "tools": "Optional. Capabilities this skill grants itself, as YAML:\n\n- name: Forecast today\n  description: Today's day and night outlook from the weather entity\n  action: weather.get_forecasts\n  data:\n    type: twice_daily\n    entity_id: weather.weather_forecast_khky\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`, with no arguments — the fields are written here, by you. Leave `data` out for an action that takes none. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. Up to 8 per skill, and no two skills in this bundle may declare the same name — the second refers to it in its procedure instead."
           }
         },
         "reconfigure": {
@@ -45,12 +47,14 @@
           "data": {
             "name": "Skill name",
             "description": "When to use it",
-            "body": "Procedure"
+            "body": "Procedure",
+            "tools": "Tools (optional)"
           },
           "data_descriptions": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters.",
+            "tools": "Optional. Capabilities this skill grants itself, as YAML:\n\n- name: Forecast today\n  description: Today's day and night outlook from the weather entity\n  action: weather.get_forecasts\n  data:\n    type: twice_daily\n    entity_id: weather.weather_forecast_khky\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`, with no arguments — the fields are written here, by you. Leave `data` out for an action that takes none. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. Up to 8 per skill, and no two skills in this bundle may declare the same name — the second refers to it in its procedure instead."
           }
         }
       },
@@ -62,7 +66,16 @@
         "description_too_long": "That description is over 200 characters. It is shown to the assistant on every turn, so it stays a sentence about when to use the skill.",
         "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",
         "body_too_long": "That procedure is over 20000 characters. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",
-        "skill_invalid": "That skill was not accepted: {reasons}"
+        "skill_invalid": "That skill was not accepted: {reasons}",
+        "tools_invalid": "The tools were not accepted: {reasons}",
+        "tools_not_a_list": "Write the tools as a YAML list, each entry starting with '- name:' followed by description and action. {reasons}",
+        "tools_too_many": "That skill declares more than 8 tools. A tool is in every prompt this bundle is enabled for, so keep the capabilities a skill needs to a few. {reasons}",
+        "tool_name_invalid": "A tool needs a name the assistant can be offered. {reasons}",
+        "tool_name_taken": "{declared_by} already declares that capability. Refer to it in this procedure instead of writing it a second time — one name for two actions would leave the assistant guessing which one it called. {reasons}",
+        "tool_description_invalid": "A tool needs a description: it is the only thing the model reads before deciding to call it. {reasons}",
+        "tool_action_invalid": "A tool's action is written as 'domain.action', for example weather.get_forecasts. {reasons}",
+        "tool_action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
+        "tool_read_only_invalid": "'read_only' is true or false — whether this capability only reads. {reasons}"
       }
     }
   }

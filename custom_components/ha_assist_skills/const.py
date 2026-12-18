@@ -23,6 +23,29 @@ CONF_SLUG = "slug"  # identifier the assistant calls the skill by
 CONF_DESCRIPTION = "description"  # routing hint, in every prompt the API is on for
 CONF_BODY = "body"  # markdown procedure; may contain Jinja
 
+# Optional: capabilities a skill grants itself. A tool is a Home Assistant
+# action the author named, with its fields written out, so the assistant can be
+# given one thing to call instead of the whole action registry. Declaring one is
+# how a skill reaches data that only an action returns — a weather forecast is
+# not in any entity's attributes.
+CONF_TOOLS = "tools"  # a list, each entry {name, description, action, data, read_only}
+CONF_TOOL_NAME = "name"  # display name; the identifier is its slug, as with skills
+CONF_TOOL_DESCRIPTION = "description"  # what the assistant is told the tool does
+CONF_TOOL_ACTION = "action"  # 'domain.action', validated against the action registry
+CONF_TOOL_DATA = "data"  # the fields of the action, including entity_id
+CONF_TOOL_READ_ONLY = "read_only"  # the author's statement; core defaults to unsafe
+
+# Tools are in every prompt the bundle is enabled for — one schema each, so a
+# bundle's capabilities stay few.
+MAX_TOOLS_PER_SKILL = 8
+MAX_TOOL_NAME = 64
+MAX_TOOL_DESCRIPTION = 200
+
+# Core only rewrites a tool name when two APIs collide (`helpers/llm.py`), so a
+# tool shipped without a prefix would go out bare and could shadow another
+# integration's. We namespace ourselves, the way core's own tools do.
+TOOL_NAME_PREFIX = f"{DOMAIN}__"
+
 # Legacy keys, read only to move an old entry into this shape.
 CONF_SET = "set"  # skill rows pointed at a set subentry
 CONF_NAME = "name"  # a row whose name was stored beside its title

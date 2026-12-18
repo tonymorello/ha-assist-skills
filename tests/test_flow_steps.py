@@ -17,9 +17,12 @@ from __future__ import annotations
 
 import asyncio
 
-from conftest import FakeEntry, make_skill
+import pytest
+from conftest import FakeEntry, declared_tool, make_skill
 
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+
+from ha_assist_skills import config_flow as flow_module
 
 from ha_assist_skills.config_flow import AssistSkillsConfigFlow, SkillSubentryFlow
 from ha_assist_skills.const import (
@@ -28,6 +31,7 @@ from ha_assist_skills.const import (
     CONF_NAME,
     CONF_SET,
     CONF_SLUG,
+    CONF_TOOLS,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
     SUBENTRY_TYPE_SKILL,
@@ -221,7 +225,14 @@ def test_the_edit_form_is_prefilled_with_the_skill_as_stored():
         str(key): (key.description or {}).get("suggested_value")
         for key in result["data_schema"].schema
     }
-    assert suggested == {"name": "Weather Today", "description": "d", "body": "old procedure"}
+    assert suggested == {
+        "name": "Weather Today",
+        "description": "d",
+        "body": "old procedure",
+        # An untouched row has no capabilities: the box starts empty rather than
+        # with a YAML skeleton the human would have to delete.
+        "tools": "",
+    }
 
 
 def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was():
@@ -232,3 +243,149 @@ def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was():
     assert result["type"] == "form"
     assert result["errors"] == {"base": "body_required"}
     assert entry.subentries["k1"].data[CONF_BODY] == "old"
+
+
+# --- a skill declaring a capability -------------------------------------------
+#
+# The action registry is what a declared action is checked against, and the real
+# one needs a whole Home Assistant. The lookup is stubbed to a registry with the
+# two actions these checks use; everything else — parsing the YAML, refusing a
+# duplicate, storing the list — is the code under test.
+
+KNOWN = {"weather": {"get_forecasts": {}}, "light": {"turn_on": {}}}
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    async def descriptions(hass):
+        return KNOWN
+
+    monkeypatch.setattr(flow_module.service, "async_get_all_descriptions", descriptions)
+
+
+TOOL_YAML = """- name: Forecast today
+  description: Today's day and night outlook.
+  action: weather.get_forecasts
+  data:
+    type: twice_daily
+    entity_id: weather.khky
+  read_only: true
+"""
+
+
+def test_a_declared_tool_is_stored_as_a_list_of_its_parts(registry):
+    entry = FakeEntry({})
+    flow = skill_flow(entry)
+    result = asyncio.run(flow.async_step_user({**GOOD, "tools": TOOL_YAML}))
+
+    assert result["type"] == "create_entry"
+    stored = result["data"][CONF_TOOLS]
+    assert stored == [
+        {
+            "name": "Forecast today",
+            "description": "Today's day and night outlook.",
+            "action": "weather.get_forecasts",
+            "data": {"type": "twice_daily", "entity_id": "weather.khky"},
+            "read_only": True,
+        }
+    ]
+
+
+def test_a_skill_with_no_tools_stores_no_tools_key():
+    entry = FakeEntry({})
+    result = asyncio.run(skill_flow(entry).async_step_user({**GOOD}))
+    assert CONF_TOOLS not in result["data"]
+
+
+def test_blank_tools_stores_nothing():
+    entry = FakeEntry({})
+    result = asyncio.run(skill_flow(entry).async_step_user({**GOOD, "tools": "   "}))
+    assert CONF_TOOLS not in result["data"]
+
+
+def test_tools_that_are_not_yaml_are_refused_with_the_text(registry):
+    entry = FakeEntry({})
+    result = asyncio.run(
+        skill_flow(entry).async_step_user({**GOOD, "tools": "- name: [unclosed"})
+    )
+    assert result["errors"] == {"base": "tools_invalid"}
+    assert "YAML" in result["description_placeholders"]["reasons"]
+
+
+def test_tools_that_are_not_a_list_are_refused(registry):
+    entry = FakeEntry({})
+    result = asyncio.run(
+        skill_flow(entry).async_step_user(
+            {**GOOD, "tools": "name: Forecast today\naction: weather.get_forecasts\n"}
+        )
+    )
+    assert result["errors"] == {"base": "tools_not_a_list"}
+
+
+def test_a_tool_written_for_an_action_that_does_not_exist_is_refused(registry):
+    """This is why the check is here: a typo in an action id would otherwise cost
+    a silent failure in a conversation, not a message in the dialog."""
+    entry = FakeEntry({})
+    yaml = TOOL_YAML.replace("weather.get_forecasts", "weather.get_forcast")
+    result = asyncio.run(skill_flow(entry).async_step_user({**GOOD, "tools": yaml}))
+
+    assert result["errors"] == {"base": "tool_action_unknown"}
+    assert "weather.get_forcast" in result["description_placeholders"]["reasons"]
+
+
+def test_a_tool_missing_a_description_is_refused_by_field(registry):
+    entry = FakeEntry({})
+    result = asyncio.run(
+        skill_flow(entry).async_step_user(
+            {**GOOD, "tools": "- name: Forecast\n  action: weather.get_forecasts\n"}
+        )
+    )
+    assert result["errors"] == {"base": "tool_description_invalid"}
+
+
+def test_a_second_skill_cannot_declare_a_name_the_first_one_has(registry):
+    """The message names the skill that owns it: the author is pointed at the
+    capability that exists instead of being told the name is busy."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1", "Weather today", tools=[declared_tool(name="Forecast today")]
+            )
+        }
+    )
+    result = asyncio.run(skill_flow(entry).async_step_user({**GOOD, "tools": TOOL_YAML}))
+
+    assert result["errors"] == {"base": "tool_name_taken"}
+    assert result["description_placeholders"]["declared_by"] == "Weather today"
+
+
+def test_editing_a_row_is_not_a_collision_with_itself(registry):
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", tools=[declared_tool()])})
+    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+    result = asyncio.run(flow.async_step_reconfigure({**GOOD, "tools": TOOL_YAML}))
+
+    assert result["type"] == "abort"
+    assert entry.subentries["k1"].data[CONF_TOOLS][0]["action"] == "weather.get_forecasts"
+
+
+def test_an_edit_starts_from_the_stored_tools_as_yaml(registry):
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", tools=[declared_tool()])})
+    result = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+
+    prefill = {
+        str(key): (key.description or {}).get("suggested_value")
+        for key in result["data_schema"].schema
+    }["tools"]
+    assert "action: weather.get_forecasts" in prefill
+
+
+def test_an_edit_that_removes_every_tool_takes_the_stored_list_with_it(registry):
+    """`data_updates` can only add keys, so an edit replaces the row's data."""
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", tools=[declared_tool()])})
+    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+    result = asyncio.run(flow.async_step_reconfigure({**GOOD, "tools": ""}))
+
+    assert result["type"] == "abort"
+    assert CONF_TOOLS not in entry.subentries["k1"].data

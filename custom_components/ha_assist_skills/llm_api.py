@@ -12,9 +12,12 @@ skill needs no re-registration. Renaming the entry changes the name shown to a
 human, so the API is offered again under the same id: an assistant that had it
 selected keeps it, because the id it stored is not the name.
 
-This integration executes nothing. A skill's procedure names capabilities Home
-Assistant already exposes (scripts, entities, `homeassistant__search_actions`);
-we contribute know-how, and the agent does the work.
+A skill names capabilities rather than bundling them: a procedure refers to what
+Home Assistant already exposes — a script, an entity, `homeassistant__search_actions`
+— so it keeps working when the underlying action is rewritten. A skill may also
+declare a tool, and that is the one thing here that runs something: the action
+the author wrote, with the fields the author wrote, and nothing else. The agent
+still decides when to call it.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from homeassistant.helpers import config_validation as cv, llm
 from .const import CONF_API_ID, DOMAIN
 from .model import (
     SkillBundle,
+    all_tools,
     find_skill,
     index_text,
     parse_bundle,
@@ -38,6 +42,7 @@ from .model import (
     skills_of,
     slug_for,
 )
+from .tools import skill_tools
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,6 +131,9 @@ class EntryAPI(llm.API):
         # learns the bundle exists and that a human has to fill it, rather than
         # guessing.
         tools = [] if not bundle.skills else [ReadSkillTool(self._bundle)]
+        # Declared capabilities are built per instance, from the current rows:
+        # an edited tool takes effect on the next prompt, with no re-registration.
+        tools.extend(skill_tools(all_tools(bundle)))
         return llm.APIInstance(
             api=self,
             api_prompt=index_text(bundle),

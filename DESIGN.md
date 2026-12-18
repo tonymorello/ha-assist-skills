@@ -57,6 +57,7 @@ only row type is a skill.
 | Tool contracts, API registry, merging | `helpers/llm.py` — `async_register_api`, `API`, `APIInstance`, `MergedAPI` |
 | Enablement | the agent integration's multi-select, built from `llm.async_get_apis()` |
 | **Bundles** | config entries — the unit a human manages and an assistant enables |
+| **Declared capabilities** | a skill's `tools` field, compiled into `llm.Tool` objects on that bundle's API |
 | **Skills** | config subentries of a bundle: add, edit, delete are native |
 | **The index + the reader** | one `llm.API` per entry |
 
@@ -102,13 +103,85 @@ just saves the model a turn.)
 The entry bounds the prompt cost; the read bounds the body cost. That pairing is
 the whole discipline.
 
+## Declared capabilities
+
+A skill's procedure names actions; naming one is not the same as being able to
+call it. On the live install Janet cannot reach `weather.get_forecasts`: the tool
+that performs an action (`homeassistant__call_action`) lives only on core's
+"Home Assistant" API row, which is `requires_admin=True` and which her profile
+does not enable. The `assist` row she has gives one read-only tool and a YAML
+overview of exposed entities; a weather entity's attributes carry no forecast, and
+the `HassGetWeather` intent returns the entity's state. So a forecast is data no
+read-only path produces.
+
+So a skill may declare the action it needs. The field is YAML, in the skill form,
+under the procedure:
+
+```yaml
+- name: Forecast today
+  description: Today's day and night outlook from the weather entity
+  action: weather.get_forecasts
+  data:
+    type: twice_daily
+    entity_id: weather.weather_forecast_khky
+  read_only: true
+```
+
+That becomes a tool named `ha_assist_skills__forecast-today` with **no
+arguments**: the fields were written by someone who knows which entity and which
+forecast type, so the model only decides *when*. This is why the design no longer
+says "we execute nothing" — it says a skill grants itself exactly the actions it
+names, and nothing else gains them. Enabling core's admin API instead would give
+an assistant every action in the registry, and would fail the whole turn for a
+non-admin caller because `requires_admin` is checked on the *merged* API.
+
+The rules that keep it small, in the order they are enforced:
+
+1. **One name per bundle, at save.** A second skill that declares a name another
+   row in the same entry already has is refused, and the message names the row
+   that owns it. The friction is deliberate: it tells you the capability exists
+   instead of letting you fork it silently.
+2. **Skills reference, not re-declare.** A procedure says "call
+   `ha_assist_skills__forecast-today`"; one row owns the definition. The index
+   already lists names and descriptions, so the assistant knows what exists before
+   it reads anything.
+3. **Identical definitions across bundles collapse.** `Tool` declares equality as
+   the dedupe mechanism (`helpers/llm.py`), so `SkillTool.__eq__` compares the
+   action and its fields: `MergedAPI` hands the assistant one tool, not two
+   namespaced copies. Different definitions stay separate and get namespaced —
+   they are different capabilities.
+4. **We prefix names ourselves.** Core rewrites a name only when two APIs collide,
+   so an unprefixed name could shadow core's or Music Assistant's.
+
+Two things are authored rather than guessed:
+
+- **`read_only`.** `ToolAnnotations` defaults are the least safe case
+  (write, destructive, open-world), so an undeclared query tool would be
+  presented as something that changes the house.
+- **The action id.** Checked at save against `helpers/service.
+  async_get_all_descriptions(hass)` — the same registry `search_actions` reads —
+  so a typo costs you in the dialog, not a silent failure in a conversation three
+  days later. At call time the action is checked again: a row can outlive the
+  integration that provided it, and the assistant is told that.
+
+There is no YAML editor selector in 2026.12, so the field is a `TextSelector`
+with `multiline: true`; the step parses it and refuses what it cannot read, and a
+reconfigure starts from the stored list dumped back as YAML.
+
+Capabilities are compiled per API instance, from the current rows — an edit takes
+effect on the next prompt with no re-registration, the same way the reader reads
+rows live.
+
 ## Storage
 
 Skills are config subentries, so they are edited in the UI, backed up by Home
 Assistant, and need no SSH, no file deploy, and no second store. A skill holds a
-slug derived from its name, a description, and a body. Its name is stored once,
-as the row title; `slug` is kept because the assistant reads skills by identifier
-and a name is not an identifier.
+slug derived from its name, a description, a body, and optionally a list of
+declared capabilities (`name`, `description`, `action`, `data`, `read_only`). Its
+name is stored once, as the row title; `slug` is kept because the assistant reads
+skills by identifier and a name is not an identifier. A tool's name is stored
+because it is authored text with no other home; its identifier is derived from it
+the same way.
 
 The entry's `api_id` is written once, at first setup, and never recomputed.
 Renaming an entry changes the label an assistant sees and re-offers the same API
@@ -152,19 +225,28 @@ changes — `model.parse_bundle` is already the only reader.
 - **B5 — flatten.** Done in code, awaiting a live pass: the `skill_set` type is
   gone, skills are subentries of the entry, one API per entry, and the
   migration/orphan bookkeeping above replaces the rules that tracked sets.
-- **B6 — agents authoring skills, and a review surface.** Deferred until the next
+- **B6 — declared capabilities.** Done in code: the tools field, save-time action
+  validation, per-bundle name uniqueness with the owner named, self-prefixed tool
+  names, equality so two bundles wanting one capability offer it once, and
+  annotations from the author's `read_only`. Aiming at the exact gap observed on
+  VM106 — a voice assistant with no path to `weather.get_forecasts`. Not yet
+  exercised in a live turn.
+- **B7 — agents authoring skills, and a review surface.** Deferred until the next
   live run shows what agents actually want to write.
 
-Deliberately not built: no shell or python runtime (skills name actions, they
-don't run code), no execution sandbox, no directory scanning, no per-agent
-binding, no `enabled` flag on a skill (the API row is the switch), no set layer.
+Deliberately not built: no shell or python runtime (a skill declares existing
+actions; it does not run code), no execution sandbox, no directory scanning, no
+per-agent binding, no `enabled` flag on a skill (the API row is the switch), no
+set layer, no generic `run_action` tool that takes a raw action id — a model
+invents ids, and `search_actions` is not available to a non-admin assistant to
+correct it.
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 90 tests: model
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 141 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
-(bodies absent), reference resolution, render-on-read with a real
-`HomeAssistant`, the reader's error paths and its live reads after an edit or a
+(bodies absent, and the capability note only when a skill declares one), reference
+resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
 deletion, the registry's single API and its behaviour across a rename, the
 housekeeping against a recording config-entry stand-in (including the api_id
 being written once and a colliding second entry getting its own id), the flow
@@ -172,7 +254,14 @@ steps driven directly (`test_flow_steps.py` — a subentry flow needs only
 `handler`, a `context` carrying `source` and a hass whose
 `config_entries.async_get_known_entry` resolves the entry), the form schemas
 serialized exactly as core serializes them for the frontend, the template field
-accepting markdown-with-Jinja and rejecting Jinja that cannot parse, and a
+accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the tools
+field reaching the browser as a multiline text control, declared tools called
+through a real service registry (fields passed through as authored, a response
+asked for only when `supports_response` says there is one, a missing or failing
+action reported as a message), equality and merge behaviour through
+`llm.MergedAPI` (same declaration offered once, different definitions namespaced
+and kept apart), the form refusing unparseable YAML, a non-list, an action the
+registry does not know, and a name another row owns — with that row named — and a
 strings-completeness guard (every error key has text, nothing unused, no angle
 brackets, every placeholder is one the flow supplies, and the limits stated in the
 messages are the limits the code enforces).
@@ -195,6 +284,13 @@ them reachable by the tests that existed at the time:
    entry/<id>/reload` and is present in `.storage/core.config_entries`.
 3. The skill form's "set" dropdown offered subentry ids, not names. That field
    is gone with the set layer.
+4. Setup raised `AttributeError: 'ConfigEntries' object has no attribute
+   'entries'`. Core keeps entries in a private `_entries` and exposes
+   `async_entries(domain)`; the collision check used an attribute that does not
+   exist. The suite stayed green because the test stand-in had implemented the
+   expected API rather than core's — a stub only proves code against the API it
+   actually implements, so `RecordingConfigEntries` now mirrors
+   `async_entries(domain)` and every other core accessor used was re-audited.
 
 The test fixtures hold row data as `MappingProxyType`, exactly as core does, and
 edits in tests rebuild the row rather than mutate it (`conftest.replace_row`)
@@ -220,7 +316,13 @@ Still unproven:
    entry title, after this flattening. (It appeared for the per-set API before.)
 4. The brand icon rendering after a restart — the files are in the path core
    reads, and nothing has observed it yet.
-5. Two bundles as two entries, end to end, including the id suffix on a title
+5. A declared capability in a live turn: the dialog accepting the YAML, the tool
+   appearing in the model's tool list, and Janet using it to answer a forecast
+   question instead of reading entity state.
+6. Whether ha-local-openai renders a zero-argument tool schema the way its
+   provider expects (the formatter reads `tool.parameters`; our tools are empty
+   schemas).
+7. Two bundles as two entries, end to end, including the id suffix on a title
    collision.
 
 `manifest.json` requires 2026.12.0; `single_config_entry` was removed with the
@@ -228,8 +330,14 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-Flattened in code, 90 tests passing locally. Deployed to VM106 as the last
-commit before this change is pushed there; the live instance still holds the
-per-set build and one entry with a leftover set row, which the setup migration
-retires on the next start. Git has no remote and nothing is pushed — Gitea is
-Tony's call.
+Flattened, with declared capabilities on top of it: 141 tests passing locally.
+Everything on disk is on VM106 — the six modules, manifest, strings, translations,
+brand assets — and every hash matches; one restart is what remains. That entry is
+empty, so the flattening migration is a no-op and the worst case is a logged setup
+error.
+
+The first thing worth doing after the restart is declaring a forecast tool on a
+weather skill and asking Janet what tomorrow looks like: that is the gap this
+feature was aimed at, and nothing has exercised it yet.
+
+Nothing is pushed: Git has no remote, and Gitea is Tony's call.

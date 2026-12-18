@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import FakeEntry, make_skill, replace_row, with_hass
+from conftest import FakeEntry, declared_tool, make_skill, replace_row, with_hass
 
 from homeassistant.helpers import llm
 
@@ -356,3 +356,128 @@ def test_unregister_is_safe_when_nothing_was_registered():
     registry = EntryAPIRegistry(stub_hass(), entry)
     registry.unregister()
     assert registry.registered_api_id is None
+
+
+# --- the capabilities a skill declared ---------------------------------------
+#
+# Declaring a tool is how a skill reaches something an assistant cannot otherwise
+# do — `weather.get_forecasts` is a service response, not state, and the
+# read-only API a voice assistant has cannot produce it. What matters here is
+# that the tool appears on the instance the prompt is built from, that it follows
+# an edit without a re-registration, and that two bundles which want the same
+# capability hand the model one tool.
+
+FORECASTING = make_skill(
+    "k1",
+    "Weather today",
+    description="Use when asked about today's weather.",
+    body="Call the forecast tool.",
+    tools=[declared_tool()],
+)
+
+
+def test_a_declared_capability_is_offered_beside_the_reader():
+    entry = entry_with(FORECASTING)
+
+    async def build():
+        return await api_for(entry).async_get_api_instance(context())
+
+    instance = asyncio.run(build())
+    assert [t.name for t in instance.tools] == [
+        "skills_read",
+        "ha_assist_skills__forecast-today",
+    ]
+
+
+def test_the_declared_tool_carries_the_authored_description():
+    entry = entry_with(FORECASTING)
+
+    async def build():
+        return await api_for(entry).async_get_api_instance(context())
+
+    instance = asyncio.run(build())
+    declared = instance.tools[1]
+    assert declared.description == "Today's day and night outlook."
+    assert declared.annotations.read_only is True
+
+
+def test_an_edited_declaration_reaches_the_next_prompt():
+    """Tools are compiled per instance, from the current rows: correcting a skill
+    needs no reload, and the next turn is offered the corrected action."""
+    entry = entry_with(FORECASTING)
+    entry.subentries["k1"] = replace_row(
+        entry.subentries["k1"],
+        tools=[declared_tool(name="Forecast hours", action="weather.get_forecasts")],
+    )
+
+    async def build():
+        return await api_for(entry).async_get_api_instance(context())
+
+    instance = asyncio.run(build())
+    assert [t.name for t in instance.tools] == [
+        "skills_read",
+        "ha_assist_skills__forecast-hours",
+    ]
+
+
+def test_a_skill_with_no_tools_offers_nothing_extra():
+    entry = entry_with(make_skill("k1", "Weather today"))
+
+    async def build():
+        return await api_for(entry).async_get_api_instance(context())
+
+    instance = asyncio.run(build())
+    assert [t.name for t in instance.tools] == ["skills_read"]
+
+
+def merged(api_ids: list[tuple[str, list]]):
+    """Two bundles merged the way a conversation merges the APIs its profile
+    enables — which is where duplicate capabilities would show up twice."""
+    apis = [
+        api_for(entry_with(*rows, title=title, api_id=api_id))
+        for api_id, title, rows in api_ids
+    ]
+    merged_api = llm.MergedAPI(apis)
+
+    async def build():
+        return await merged_api.async_get_api_instance(context())
+
+    return asyncio.run(build())
+
+
+def test_two_bundles_with_the_same_capability_offer_it_once():
+    """`MergedAPI` dedupes by equality, so the capability the author wrote twice
+    is one tool and one description, not two namespaced copies."""
+    instance = merged(
+        [
+            ("ha_assist_skills_weather", "Weather", [FORECASTING]),
+            ("ha_assist_skills_forecasts", "Forecasts", [FORECASTING]),
+        ]
+    )
+    assert [t.name for t in instance.tools].count("ha_assist_skills__forecast-today") == 1
+
+
+def test_two_different_definitions_of_a_name_stay_separate():
+    """Where the definitions differ, they are different capabilities: core
+    namespaces both so the model can tell which bundle it is calling."""
+    instance = merged(
+        [
+            ("ha_assist_skills_weather", "Weather", [FORECASTING]),
+            (
+                "ha_assist_skills_forecasts",
+                "Forecasts",
+                [
+                    make_skill(
+                        "k1",
+                        "Weather today",
+                        description="Use when asked.",
+                        body="Call the forecast tool.",
+                        tools=[declared_tool(name="forecast today", data={"type": "hourly"})],
+                    )
+                ],
+            ),
+        ]
+    )
+    names = [t.name for t in instance.tools]
+    assert sum("forecast-today" in name for name in names) == 2
+    assert any(name != "ha_assist_skills__forecast-today" for name in names)

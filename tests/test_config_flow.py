@@ -72,10 +72,10 @@ def test_the_bundle_form_asks_for_one_name():
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_skill_form_has_three_fields_and_edits_the_body_as_a_template():
+def test_the_skill_form_has_its_three_required_fields_and_optional_tools():
     fields = as_the_frontend_sees(_SKILL_SCHEMA)
-    assert [f["name"] for f in fields] == ["name", "description", "body"]
-    assert all(f["required"] is True for f in fields)
+    assert [f["name"] for f in fields] == ["name", "description", "body", "tools"]
+    assert [f["required"] for f in fields] == [True, True, True, False]
     assert fields[0]["type"] == "string"
     assert fields[1]["type"] == "string"
 
@@ -129,3 +129,36 @@ def test_the_field_codec_has_no_field_form_for_a_bare_callable():
 def test_reading_a_stored_slug_is_the_same_derivation_the_form_uses():
     """The identifier the flow stores is the one the reader resolves."""
     assert stored_slug(skill_dict("Weather Forecast")) == "weather-forecast"
+
+
+def test_the_tools_field_reaches_the_browser_as_a_multiline_text_box():
+    """There is no YAML editor selector in Home Assistant 2026.12, so the field is
+    a plain multiline text control and the step parses what is typed into it. It
+    still has to serialize, which is where an unsupported construct fails the
+    dialog rather than the flow."""
+    fields = as_the_frontend_sees(_SKILL_SCHEMA)
+    tools = [f for f in fields if f.get("name") == "tools"]
+    assert len(tools) == 1
+    assert tools[0]["optional"] is True
+    assert tools[0]["selector"]["text"]["multiline"] is True
+
+
+def test_the_tools_field_is_optional_through_the_flow_validation():
+    """A skill without capabilities is the common case, so the schema must not
+    demand the field — and text in it is the step's to parse, not the schema's."""
+    accepted = validate_through_the_field(
+        _SKILL_SCHEMA,
+        {"name": "Weather Today", "description": "d", "body": "Read the entity."},
+    )
+    assert "tools" not in accepted
+
+    with_text = validate_through_the_field(
+        _SKILL_SCHEMA,
+        {
+            "name": "Weather Today",
+            "description": "d",
+            "body": "Read the entity.",
+            "tools": "- name: Forecast today\n  action: weather.get_forecasts\n",
+        },
+    )
+    assert with_text["tools"].startswith("- name:")

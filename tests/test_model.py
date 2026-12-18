@@ -11,6 +11,7 @@ from conftest import (  # noqa: F401
     drop_field,
     legacy_set_row,
     legacy_skill_pointing_at_a_set,
+    declared_tool,
     make_skill,
     replace_row,
     skill_dict,
@@ -28,6 +29,7 @@ from ha_assist_skills.const import (
     SUBENTRY_TYPE_SKILL,
 )
 from ha_assist_skills.model import (
+    all_tools,
     find_skill,
     index_text,
     parse_bundle,
@@ -37,7 +39,9 @@ from ha_assist_skills.model import (
     skills_of,
     slug_for,
     stored_slug,
+    tool_owners,
     validate_skill,
+    validate_tools,
 )
 
 
@@ -368,3 +372,159 @@ def test_a_current_row_carries_no_grouping_field():
     row = make_skill("k1", "Weather Today")
     assert CONF_SET not in row.data
     assert CONF_SKILLS not in row.data
+
+
+# --- a capability a skill declares -------------------------------------------
+#
+# Declaring a tool is the one place a skill grants the assistant something to
+# call, so the rules here are the permission system: one name per bundle, an
+# action that is shaped like an action, and a read-only statement the author
+# wrote rather than one we guessed.
+
+TOOL = declared_tool()
+
+
+def tools_of(*entries):
+    specs, errors = validate_tools(list(entries), set())
+    return specs, errors
+
+
+def test_a_skill_without_tools_is_still_a_skill():
+    skill, errors = validate_skill(skill_dict("Weather Today"), set())
+    assert not errors
+    assert skill.tools == []
+
+
+def test_an_empty_tools_field_declares_nothing():
+    """Absent, blank and empty are the same thing: a skill with no capabilities is
+    still a skill, and nothing about it is an error."""
+    for empty in (None, "", []):
+        specs, errors = validate_tools(empty, set())
+        assert not errors, empty
+        assert specs == []
+
+
+def test_a_capability_needs_a_name_a_description_and_an_action():
+    specs, errors = tools_of({"action": "weather.get_forecasts"})
+    assert specs == []
+    assert any("'name' is required" in e for e in errors)
+    assert any("'description' is required" in e for e in errors)
+
+
+def test_the_description_is_required_because_the_model_reads_only_it():
+    _, errors = tools_of({"name": "Forecast", "action": "weather.get_forecasts"})
+    assert any("'description' is required" in e for e in errors)
+
+
+def test_an_action_is_written_as_domain_dot_action():
+    for bad in ("weather", ".get_forecasts", "a.b.c", ""):
+        _, errors = tools_of({"name": "x", "description": "d", "action": bad})
+        assert any("'action'" in e for e in errors), bad
+
+
+def test_data_must_be_a_mapping():
+    _, errors = tools_of({"name": "x", "description": "d", "action": "weather.get_forecasts", "data": "twice_daily"})
+    assert any("'data' must be a mapping" in e for e in errors)
+
+
+def test_read_only_is_written_by_the_author_and_not_guessed():
+    _, errors = tools_of({**TOOL, "read_only": "yes"})
+    assert any("'read_only' must be true or false" in e for e in errors)
+
+    spec, errors = tools_of({**TOOL, "read_only": True})
+    assert not errors and spec[0].read_only is True
+
+
+def test_a_tool_that_says_nothing_is_recorded_as_unsafe():
+    """Core treats an undeclared tool as writing and destructive; we store the
+    absence as False rather than inventing a read."""
+    spec, errors = tools_of({"name": "Water the garden", "description": "d", "action": "script.water"})
+    assert not errors
+    assert spec[0].read_only is False
+
+
+def test_tools_must_be_a_list():
+    _, errors = validate_tools({"name": "x"}, set())
+    assert errors and "must be a list" in errors[0]
+    _, errors = validate_tools("weather.get_forecasts", set())
+    assert errors and "must be a list" in errors[0]
+
+
+def test_a_bundle_cannot_have_many_capabilities():
+    from ha_assist_skills.const import MAX_TOOLS_PER_SKILL
+
+    entries = [
+        declared_tool(name=f"Cap {i}", action=f"example.service_{i}")
+        for i in range(MAX_TOOLS_PER_SKILL + 1)
+    ]
+    _, errors = tools_of(*entries)
+    assert any("more than" in e for e in errors)
+
+
+def test_two_tools_with_the_same_name_are_one_name():
+    _, errors = tools_of(TOOL, declared_tool(name="forecast today"))
+    assert any("forecast-today" in e and "already a tool" in e for e in errors)
+
+
+def test_a_capability_name_is_taken_across_the_whole_bundle():
+    """Reading a bundle enforces the same rule the form does: the second row is
+    dropped with an error naming the name, and the first keeps it."""
+    rows = [
+        make_skill("k1", "Weather today", tools=[TOOL]),
+        make_skill("k2", "Tomorrow", tools=[declared_tool(name="forecast today")]),
+    ]
+    bundle, errors = parse_bundle("Weather", [skill_record(r) for r in rows])
+    assert any("already a tool" in e for e in errors)
+    assert any("Tomorrow" in e for e in errors)
+    assert [t.slug for t in bundle.skills[0].tools] == ["forecast-today"]
+    # A row that claims a name it does not have is not a valid skill, so it is
+    # dropped rather than offered with its tools missing — the same rule any other
+    # invalid field follows.
+    assert len(bundle.skills) == 1
+
+
+def test_a_capability_reaches_the_assistant_with_its_authored_fields():
+    row = make_skill("k1", "Weather today", tools=[TOOL])
+    bundle, errors = parse_bundle("Weather", [skill_record(row)])
+    assert not errors
+    spec = bundle.skills[0].tools[0]
+    assert spec.action == "weather.get_forecasts"
+    assert spec.data == {"type": "twice_daily"}
+
+
+def test_all_tools_lists_the_bundle_in_declaration_order():
+    rows = [
+        make_skill("k1", "Weather today", tools=[TOOL]),
+        make_skill("k2", "Severe weather", tools=[declared_tool(name="Open the shutters", action="cover.open_cover")]),
+    ]
+    bundle, errors = parse_bundle("Weather", [skill_record(r) for r in rows])
+    assert not errors
+    assert [t.slug for t in all_tools(bundle)] == ["forecast-today", "open-the-shutters"]
+
+
+def test_the_index_mentions_tools_only_when_some_skill_declares_one():
+    plain = parse_bundle("Weather", [skill_record(make_skill("k1", "Weather today"))])[0]
+    assert "tools" not in index_text(plain).lower()
+
+    declared = parse_bundle(
+        "Weather", [skill_record(make_skill("k1", "Weather today", tools=[TOOL]))]
+    )[0]
+    assert "declare tools" in index_text(declared).lower()
+
+
+def test_a_name_is_occupied_even_by_a_row_that_is_not_valid():
+    """A half-written tool still owns its name, so a broken row cannot make that
+    name look free to a second skill."""
+    broken = make_skill(
+        "k1", "Weather today", tools=[{"name": "Forecast today"}]
+    )
+    owners = tool_owners([skill_record(broken)])
+    assert owners == {"forecast-today": "Weather today"}
+
+
+def test_tool_owners_reports_the_first_skill_as_the_owner():
+    rows = [
+        make_skill("k1", "Weather today", tools=[TOOL]),
+        make_skill("k2", "Tomorrow", tools=[declared_tool(name="forecast today")]),
+    ]
+    assert tool_owners([skill_record(r) for r in rows]) == {"forecast-today": "Weather today"}
