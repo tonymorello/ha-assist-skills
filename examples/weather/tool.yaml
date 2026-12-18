@@ -1,0 +1,7 @@
+name: weather_forecast
+description: Fetch current weather and a short forecast from Open-Meteo for a latitude/longitude pair. Returns temperature in Celsius, conditions, wind, and precipitation chance.
+runtime: shell
+command: scripts/forecast.sh
+input_schema:
+  latitude: Latitude as a decimal number
+  longitude: Longitude as a decimal number

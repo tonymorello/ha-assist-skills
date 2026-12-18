@@ -1,0 +1,17 @@
+{
+  "config": {
+    "title": "Assist Skills",
+    "step": {
+      "user": {
+        "title": "Skills folder",
+        "description": "{dir_hint}",
+        "data": {
+          "bundle_dir": "Skills folder (relative to the config directory)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Assist Skills is already configured."
+    }
+  }
+}
