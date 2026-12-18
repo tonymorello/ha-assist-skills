@@ -31,8 +31,7 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
-    TextSelector,
-    TextSelectorConfig,
+    TemplateSelector,
 )
 
 from homeassistant.config_entries import (
@@ -82,7 +81,7 @@ _SKILL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): str,
         vol.Required(CONF_DESCRIPTION): str,
-        vol.Required(CONF_BODY): TextSelector(TextSelectorConfig(multiline=True)),
+        vol.Required(CONF_BODY): TemplateSelector(),
     }
 )
 

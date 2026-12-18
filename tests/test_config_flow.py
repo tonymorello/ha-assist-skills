@@ -13,9 +13,11 @@ needs the real config-entry machinery; it is exercised on Britannia.
 
 from __future__ import annotations
 
-import probatio
+import asyncio
 
+import probatio
 import pytest
+import voluptuous as vol
 
 from conftest import skill_dict
 
@@ -60,14 +62,49 @@ def test_the_manage_choices_serialize():
     assert select["multiple"] is False
 
 
-def test_the_skill_form_serializes_with_a_multiline_body():
+def test_the_skill_form_edits_the_body_as_a_template():
     fields = as_the_frontend_sees(_SKILL_SCHEMA)
     assert [f["name"] for f in fields] == ["name", "description", "body"]
     assert all(f["required"] is True for f in fields)
-    # The procedure is a text selector asking for more than one line: a skill's
-    # body is markdown, and a single-line input would force it onto one.
-    assert fields[2]["selector"]["text"]["multiline"] is True
+    # The procedure is edited as a template, not a plain textarea: the frontend's
+    # template editor completes entity ids and validates the Jinja while typing,
+    # which is the only editor in 2026.12 that knows about entities.
+    assert fields[2]["selector"]["template"] == {}
     assert fields[0]["type"] == "string"
+
+
+def validate_through_the_field(schema, value):
+    """Validate like a flow step does: inside the event loop.
+
+    probatio refuses to run a selector's validation outside a loop, so a plain
+    synchronous schema call is not the same thing the dialog does.
+    """
+
+    async def run():
+        return schema(value)
+
+    return asyncio.run(run())
+
+
+def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
+    """A skill body is markdown with optional templates — the field must allow both."""
+    body = (
+        "# Weather today\n\n"
+        "Call weather.get_forecasts.\n\n"
+        "Sun state: {{ states('sun.sun') }}\n"
+    )
+    result = validate_through_the_field(
+        _SKILL_SCHEMA, {"name": "N", "description": "d", "body": body}
+    )
+    assert result["body"] == body
+
+
+def test_the_body_field_refuses_jinja_that_cannot_parse():
+    """Broken Jinja is caught on the way in, not on the first turn that reads it."""
+    with pytest.raises(vol.Invalid):
+        validate_through_the_field(
+            _SKILL_SCHEMA, {"name": "N", "description": "d", "body": "{{ ('x'"}
+        )
 
 
 def test_the_field_codec_has_no_field_form_for_a_bare_callable():

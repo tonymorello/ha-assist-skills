@@ -55,7 +55,7 @@
           "data_descriptions": {
             "name": "What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index."
           }
         },
         "skill_form": {
@@ -69,7 +69,7 @@
           "data_descriptions": {
             "name": "What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index."
           }
         },
         "edit_set": {
