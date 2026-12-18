@@ -23,6 +23,7 @@ and skipped; the rest of the set still loads.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -132,6 +133,19 @@ def _label(raw: Any) -> str:
     return f"<{raw!r}>"
 
 
+def _data_of(subentry: Any) -> Mapping[str, Any]:
+    """A row's data as a mapping.
+
+    Home Assistant holds a subentry's data as a ``MappingProxyType``: it reads
+    like a dict but is not one, so every check of the form ``isinstance(data,
+    dict)`` sees nothing. Reading rows through such a check made every skill row
+    look empty, and an empty row looks like a skill with no set — which is how a
+    skill added from the UI vanished again.
+    """
+    data = getattr(subentry, "data", None)
+    return data if isinstance(data, Mapping) else {}
+
+
 def skill_record(subentry: Any) -> dict[str, Any]:
     """A skill subentry as a plain record: its title is its name.
 
@@ -139,8 +153,7 @@ def skill_record(subentry: Any) -> dict[str, Any]:
     what an assistant is offered; `CONF_NAME` is only a fallback for a row whose
     title was never set.
     """
-    data = getattr(subentry, "data", None)
-    data = data if isinstance(data, dict) else {}
+    data = _data_of(subentry)
     record = {
         CONF_SET: data.get(CONF_SET),
         CONF_NAME: getattr(subentry, "title", None) or data.get(CONF_NAME),
@@ -166,8 +179,7 @@ def skills_for_set(subentries: Any, set_id: str) -> list[dict[str, Any]]:
     for sub in subentries:
         if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
             continue
-        data = getattr(sub, "data", None)
-        if not isinstance(data, dict) or data.get(CONF_SET) != set_id:
+        if _data_of(sub).get(CONF_SET) != set_id:
             continue
         records.append(skill_record(sub))
     return records
@@ -185,8 +197,7 @@ def orphan_skill_ids(subentries: Any) -> list[str]:
     for sub in subentries:
         if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
             continue
-        data = getattr(sub, "data", None)
-        if not isinstance(data, dict) or data.get(CONF_SET) not in known:
+        if _data_of(sub).get(CONF_SET) not in known:
             orphans.append(sub.subentry_id)
     return orphans
 
@@ -206,15 +217,14 @@ def plan_migration(entry: Any) -> tuple[list[dict[str, Any]], list[str]]:
     for sub in subentries:
         if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
             continue
-        data = getattr(sub, "data", None) or {}
         slug = stored_slug(skill_record(sub))
         if slug:
-            existing_slugs.setdefault(str(data.get(CONF_SET)), set()).add(slug)
+            existing_slugs.setdefault(str(_data_of(sub).get(CONF_SET)), set()).add(slug)
 
     to_create: list[dict[str, Any]] = []
     to_clean: list[str] = []
     for set_id, set_subentry in sets.items():
-        legacy = set_subentry.data.get(CONF_SKILLS)
+        legacy = _data_of(set_subentry).get(CONF_SKILLS)
         if not isinstance(legacy, list) or not legacy:
             continue
         taken = set(existing_slugs.get(set_id, set()))

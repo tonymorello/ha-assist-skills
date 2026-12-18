@@ -7,7 +7,14 @@ data on purpose, so its rules are testable without a core.
 from __future__ import annotations
 
 import pytest
-from conftest import make_set, make_skill, skill_dict, with_hass
+from conftest import (  # noqa: F401
+    make_set,
+    make_skill,
+    replace_row,
+    skill_dict,
+    weather_entry,
+    with_hass,
+)
 
 from ha_assist_skills.const import (
     CONF_NAME,
@@ -57,9 +64,7 @@ def test_a_row_title_is_the_name():
 
 
 def test_a_row_without_a_title_falls_back_to_the_stored_name():
-    row = make_skill("k1", "s1", "Ignored")
-    row.title = ""
-    row.data[CONF_NAME] = "From Data"
+    row = replace_row(make_skill("k1", "s1", "Ignored"), title="", **{CONF_NAME: "From Data"})
     assert skill_record(row)["name"] == "From Data"
 
 
@@ -319,3 +324,22 @@ def test_a_broken_template_raises_to_the_caller():
 
 def test_subentry_types_match_the_flow_registration():
     assert SUBENTRY_TYPE_SET == "skill_set"
+
+
+def test_a_row_read_as_core_reads_it_is_not_an_orphan():
+    """The live symptom (VM106, 2026-12-18): a skill added from the UI vanished.
+
+    A `ConfigSubentry` holds its data as a `MappingProxyType`, which is a
+    `Mapping` but not a `dict`. Reading rows through `isinstance(data, dict)`
+    made every row look empty, and a skill row with no visible set is exactly
+    what housekeeping deletes. The fixture wraps row data the way core does, so
+    this fails if any read goes back to assuming a dict.
+    """
+    from types import MappingProxyType
+
+    from ha_assist_skills.model import orphan_skill_ids, skills_for_set
+
+    entry = weather_entry()
+    assert isinstance(entry.subentries["skill-a"].data, MappingProxyType)
+    assert orphan_skill_ids(entry.subentries.values()) == []
+    assert len(skills_for_set(entry.subentries.values(), "set-1")) == 2

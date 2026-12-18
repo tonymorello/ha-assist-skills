@@ -138,7 +138,7 @@ binding, no `enabled` flag on the set (the API row is the switch).
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 79 tests:
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 80 tests:
 model validation and slug rules, gathering rows by set and the orphan/migration
 rules, index composition (bodies absent), reference resolution, render-on-read
 with a real `HomeAssistant`, the reader's error paths and its live reads after an
@@ -153,16 +153,35 @@ types (every error and abort key has text, nothing unused, no angle brackets,
 every placeholder is one the flow supplies, and the limits stated in the messages
 are the limits the code enforces).
 
-Fixed after the first live click-through on VM106, 2026-12-18 (HTTP
-`AttributeError: 'Skill' object has no attribute 'set'` when submitting the add-
-skill form): the row's data was built by iterating stored keys through
-`getattr` on the validated skill, and the set id is not one of the skill's
-fields. The data is now written field by field, and the step tests — which did
-not exist when this shipped — cover the add path, each missing field naming
-itself, uniqueness within a set, and an edit that moves a row. The error mapping
-that picks which message a refusal shows now matches the model's quoted field
-names exactly rather than loose words, and a missing description has its own
-message instead of the generic one.
+Fixed after live click-throughs on VM106, 2026-12-18 — two defects, both in code
+no local test had reached:
+
+1. Submitting the add-skill form raised `AttributeError: 'Skill' object has no
+   attribute 'set'` at `_write_skill`: the stored dict was built by iterating the
+   stored key tuple through `getattr()` on the validated skill, and the set id is
+   not one of the skill's fields. The data is now written field by field.
+2. A skill that was added successfully then disappeared from the page — and the
+   migrated skill too. `ConfigSubentry.data` is a `MappingProxyType`, which is a
+   `Mapping` but **not** a `dict`, so every `isinstance(data, dict)` read saw an
+   empty row; an empty skill row looks like a skill with no set, which is what
+   the startup housekeeping deletes. Rows are now read through one mapping helper
+   (`model._data_of`). This also meant no set could ever offer a skill: the
+   reader would have found nothing to index.
+
+The test fixtures now hold row data as `MappingProxyType`, exactly as core does,
+and edits in tests rebuild the row rather than mutate it (`conftest.replace_row`)
+because core's rows are immutable. The step tests — which did not exist when
+this shipped — cover the add path, each missing field naming itself, uniqueness
+within a set, and an edit that moves a row. The error mapping that picks which
+message a refusal shows matches the model's quoted field names exactly rather
+than loose words, and a missing description has its own message instead of the
+generic one.
+
+The cost of the first live test being the only thing that caught the second
+defect: Tony's original "Weather today" skill was cleared from the set's legacy
+field by the migration and then deleted as a false orphan, so its text is gone
+from storage. It needs re-adding (or restoring from the trace captured earlier
+in this session).
 
 Checked on VM106 (the `homeassistant` VM on Britannia, pve01), 2026-12-18: the
 set's row appears in ha-local-openai's LLM

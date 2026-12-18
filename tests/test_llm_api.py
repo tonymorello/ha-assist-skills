@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import FakeEntry, make_set, make_skill, with_hass
+from conftest import FakeEntry, make_set, make_skill, replace_row, with_hass
 
 from homeassistant.helpers import llm
 
@@ -229,7 +229,7 @@ def test_the_reader_sees_edits_made_after_the_prompt_was_built():
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
-        entry.subentries["k1"].data[CONF_BODY] = "new"
+        entry.subentries["k1"] = replace_row(entry.subentries["k1"], **{CONF_BODY: "new"})
         return await instance.tools[0].async_call(
             hass,
             llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather"}),
@@ -277,7 +277,7 @@ def test_a_skill_moved_to_another_set_stops_being_readable_here():
 
     async def call(hass):
         instance = await api.async_get_api_instance(context())
-        entry.subentries["k1"].data[CONF_SET] = "s2"
+        entry.subentries["k1"] = replace_row(entry.subentries["k1"], **{CONF_SET: "s2"})
         return await instance.tools[0].async_call(
             hass,
             llm.ToolInput(tool_name="skills_read", tool_args={"skill": "recycling-day"}),
@@ -379,7 +379,7 @@ def test_titles_that_slugify_alike_both_stay_selectable():
 def test_registration_survives_a_bad_description_in_a_set():
     """The registry does not read descriptions; a malformed set still registers."""
     entry = entry_with(make_set("s1", title="Weather"))
-    entry.subentries["s1"].data["description"] = 12345
+    entry.subentries["s1"] = replace_row(entry.subentries["s1"], description=12345)
     hass = stub_hass()
     registry = SetRegistry(hass, entry)
     registry.sync()

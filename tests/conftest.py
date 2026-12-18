@@ -1,4 +1,10 @@
-"""Shared fixtures: sets and skills as they are stored in config subentries."""
+"""Shared fixtures: sets and skills as they are stored in config subentries.
+
+Row data is wrapped in `MappingProxyType` on purpose: that is what a real
+`ConfigSubentry` holds, and reading rows as if it were a `dict` (the
+`isinstance(data, dict)` shape) sees nothing — which is how a stored skill
+looked like an orphan and was deleted at startup.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +13,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"))
@@ -49,9 +56,15 @@ class FakeSubentry:
 
     subentry_id: str
     title: str
-    data: dict[str, Any] = field(default_factory=dict)
+    data: Any = field(default_factory=dict)
     subentry_type: str = SUBENTRY_TYPE_SET
     unique_id: str | None = None
+
+    def __post_init__(self) -> None:
+        """Read as core reads it. A `MappingProxyType` is not a `dict`, and any
+        check that assumes one is the bug this fixture exists to catch."""
+        if not isinstance(self.data, MappingProxyType):
+            self.data = MappingProxyType(dict(self.data))
 
 
 class FakeEntry:
@@ -61,6 +74,23 @@ class FakeEntry:
 
     def __init__(self, subentries: dict[str, FakeSubentry] | None = None) -> None:
         self.subentries = dict(subentries or {})
+
+
+def replace_row(row: FakeSubentry, *, title: str | None = None, **changes: Any) -> FakeSubentry:
+    """A row with some of its data changed.
+
+    Core's rows are immutable, so an edit — changing a body, moving a skill to
+    another set — is a new row rather than a mutation. Tests that simulate an
+    edit have to do the same, or they would pass on a shape core never produces.
+    """
+    data = dict(row.data) | changes
+    return FakeSubentry(
+        subentry_id=row.subentry_id,
+        title=row.title if title is None else title,
+        data=data,
+        subentry_type=row.subentry_type,
+        unique_id=row.unique_id,
+    )
 
 
 def skill_dict(
