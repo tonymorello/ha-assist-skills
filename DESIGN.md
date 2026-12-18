@@ -428,25 +428,32 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-180 tests pass locally; the flow steps are driven directly, including the swapped
-order and the reference line under the procedure field, and the strings guard now
-asserts the key the frontend actually reads.
+181 tests pass locally; the flow steps are driven directly, including the swapped
+order and the reference block under the procedure field, and the strings guards
+assert the key the frontend reads and that no value carries a literal brace.
 
-Verified live: the index an assistant receives from the real row, and the tool
-payload built against a real Home Assistant (`weather__get_forecasts`, its `type`
-enum, the pinned target stated as a value). Nothing is unverified by those.
+Verified live, end to end (Tony's trace, 2026-12-18T22:51:32Z → 22:51:49Z,
+conversation `01MA5NMYBD4JT9YD7FBP0XB2RH`, office satellite): "What's the forecast
+for the next couple hours?" → `skills_read {skill: weather}` → the rendered
+procedure (sunset and sunrise were templated at read time) →
+`weather__get_forecasts` with `tool_args: {type: hourly}` and **no target**, answered
+from the pinned entity in 40 ms → speech that matched the returned hours. The pin,
+the tool name, the choice of `hourly` over `twice_daily`, and the tone line all held.
+
+That run also shows the cost of a grant honestly: `hourly` returns the whole horizon
+the entity offers — 155 entries, ~50 KB — for a question about two hours. A pin fixes
+the target, not the horizon. Trimming to N hours is a script, which is the path this
+design already points at for derived or multi-step capability.
 
 Unverified, in order of importance:
-- the swapped dialog HAS been driven in the live UI (Tony, 2026-12-18: the screens
-  swapped correctly), but the helper text was not visible until the key was fixed —
-  so the reference line itself is still unconfirmed in a browser;
-- no granted action has been called in a conversation yet, so the pinned target
-  has never been exercised by a model's choice;
-- whether a synthesised description is enough for a real model to pick the right
-  action (only 88 of 423 registry entries carry prose);
-- `read_only` for a grant-only tool, which has no author to ask.
+- the names block as a list has not been seen in a browser (the helper text itself
+  is proven to render — an `MALFORMED_ARGUMENT` from an earlier release was visible
+  on screen, which is how the key bug was found);
+- `read_only` for a grant-only tool, which has no author to ask;
+- two bundles pinning one action to different targets: core merges tools by equality,
+  so one pin would survive. Not exercised.
 
-Deployed to VM106 as 0.5.6, hash-verified file for file. Stored rows are untouched
+Deployed to VM106 as 0.5.9, hash-verified file for file. Stored rows are untouched
 by the reordered dialog: nothing in a row says which order wrote it, and the edit
 prefills both screens from what is stored.
 
