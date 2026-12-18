@@ -33,7 +33,6 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.const import TargetKey
 from homeassistant.helpers.selector import ActionSelector, TemplateSelector
 
 from homeassistant.config_entries import (
@@ -45,40 +44,27 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import service
-from homeassistant.helpers.template import Template
-from homeassistant.util import yaml as yaml_util
 
 from .const import (
+    CONF_ACTIONS,
     CONF_BODY,
     CONF_DESCRIPTION,
     CONF_NAME,
     CONF_SLUG,
-    CONF_TOOL_ACTION,
-    CONF_TOOL_DATA,
-    CONF_TOOL_DESCRIPTION,
-    CONF_TOOL_NAME,
-    CONF_TOOL_PARAMETERS,
-    CONF_TOOL_READ_ONLY,
-    CONF_TOOLS,
     DOMAIN,
     MAX_SKILL_NAME,
     SUBENTRY_TYPE_SKILL,
 )
 from .model import (
-    is_action,
+    action_owners,
     skill_record,
     stored_slug,
-    tool_owners,
+    validate_actions,
     validate_skill,
-    validate_tools,
 )
 
 DEFAULT_BUNDLE_NAME = "Assist Skills"
 
-# The keys a service call accepts to select entities, whatever the action's own
-# fields are (`const.TargetKey`). A parameter with one of these names is valid on
-# any action that has a target.
-_TARGET_KEYS = {key.value for key in TargetKey}
 
 _BUNDLE_SCHEMA = vol.Schema(
     {
@@ -99,16 +85,18 @@ _SKILL_SCHEMA = vol.Schema(
     }
 )
 
-# `ActionSelector` is Home Assistant's own searchable picker over the action
-# registry (the template integration uses it in its flows), so an action is
-# chosen rather than typed. `declarations` is the code editor: it holds the
-# YAML the row stores. There is no YAML editor selector in 2026.12; the template
-# editor is the one that exists, and the declarations genuinely can contain
-# Jinja — values in `data` are rendered when the tool is called.
+# One field, and it is Home Assistant's own searchable picker over the action
+# registry (the template integration uses it in its flows): search an action,
+# choose a target, add it. Nothing here asks the author for a name, a description
+# or a parameter list — the tool a grant becomes is built from the action's own
+# registry entry (see tools.py), which is the same text the picker itself shows.
+#
+# The editor can hand back an action with fields filled in; the fields are
+# dropped, because the model supplies them and a value that must never vary
+# belongs in a script.
 _CAPABILITY_SCHEMA = vol.Schema(
     {
-        vol.Optional("add_action"): ActionSelector(),
-        vol.Optional("tools"): TemplateSelector(),
+        vol.Optional("actions"): ActionSelector(),
     }
 )
 
@@ -175,30 +163,34 @@ class _RefusingFlow(ConfigSubentryFlow):
         user_input: dict,
         error: str,
         reasons: list[str],
+        granted_by: str | None = None,
     ) -> SubentryFlowResult:
         """The model-facing reasons are the ones a human can act on, so they
         travel as placeholders rather than being re-derived here."""
+        placeholders = {"reasons": "\n".join(reasons)}
+        if granted_by is not None:
+            placeholders["granted_by"] = granted_by
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors={"base": error},
-            description_placeholders={"reasons": "\n".join(reasons)},
+            description_placeholders=placeholders,
         )
 
 
 class SkillSubentryFlow(_RefusingFlow):
     """Author one skill: name it, say when to use it, write it, then grant it.
 
-    Step one is the skill. Step two is what it may call: pick an action and the
-    declaration is drafted into the editor, where it is edited, and it is only
-    saved when the editor's contents validate.
+    Step one is the skill. Step two is what it may call: an action is picked from
+    Home Assistant's own picker, and nothing about it is typed — the tool the
+    grant becomes is built from the registry when an assistant is asked.
     """
 
     def __init__(self) -> None:
         # Carried from the first step to the second: the flow object lives for
         # the whole dialog, so the skill being authored is not re-typed.
         self._draft: dict[str, Any] = {}
-        self._tools: list[Any] = []
+        self._granted: list[Any] = []
 
     def _taken_slugs(self, exclude_id: str | None) -> set[str]:
         """Identifiers already used in this bundle, except the edited row's."""
@@ -213,12 +205,12 @@ class SkillSubentryFlow(_RefusingFlow):
                 taken.add(slug)
         return taken
 
-    def _declared_tool_owners(self, exclude_id: str | None) -> dict[str, str]:
-        """Tool names this bundle already has, and the skill that declares each.
+    def _granted_action_owners(self, exclude_id: str | None) -> dict[str, str]:
+        """Actions this bundle already grants, and the skill that grants each.
 
         A capability belongs to the bundle, not to the row that wrote it: a second
-        skill that wants the same thing references it in its procedure rather than
-        declaring it again. The edited row is excluded so saving an edit is not a
+        skill that wants the same thing names it in its procedure rather than
+        granting it again. The edited row is excluded so saving an edit is not a
         collision with itself.
         """
         records = [
@@ -227,202 +219,26 @@ class SkillSubentryFlow(_RefusingFlow):
             if getattr(sub, "subentry_type", None) == SUBENTRY_TYPE_SKILL
             and sub.subentry_id != exclude_id
         ]
-        return tool_owners(records)
+        return action_owners(records)
 
-    @staticmethod
-    def _text_of(value: Any) -> str:
-        """The declarations the editor handed back, as the text that was typed.
+    async def _unknown_actions(self, actions: list[str]) -> list[str]:
+        """Actions the registry does not know, as the sentences to show.
 
-        A `TemplateSelector` field arrives as a `Template` object, not a string;
-        its `.template` is what the human wrote.
+        This reads the same descriptions `homeassistant__search_actions` reads, so
+        an entity action counts as much as a service one. The picker cannot hand
+        back an unknown action, but a row stored months ago can: an integration
+        removed, an action renamed. Checking at save means that is noticed here
+        rather than in a conversation where nobody can see why nothing happened.
         """
-        if isinstance(value, Template):
-            return value.template
-        return "" if value is None else str(value)
-
-    @staticmethod
-    def _parse_declarations(
-        text: Any,
-    ) -> tuple[list[Any] | None, str | None, str | None]:
-        """The YAML the form was given: (the list, the error to show, the reason).
-
-        Blank is valid and yields nothing. A document that reads but is not a
-        list is a different mistake from one that cannot be read at all, and the
-        message differs: one says what YAML failed on, the other says what a tool
-        list looks like.
-        """
-        text = SkillSubentryFlow._text_of(text)
-        if not text.strip():
-            return [], None, None
-        try:
-            parsed = yaml_util.parse_yaml(text)
-        except (HomeAssistantError, ValueError) as err:
-            return None, "tools_invalid", f"The text could not be read as YAML: {err}"
-        if not isinstance(parsed, list):
-            return None, "tools_not_a_list", (
-                "Write a list: each entry starts with '- name:', then "
-                "description and action."
-            )
-        return parsed, None, None
-
-    @staticmethod
-    def _select_options(field: Any) -> list[str]:
-        """The values an action's own field accepts, when it says so.
-
-        Only a `select` field answers this; a free-form field has no list to
-        check against, and a wrong value there is the action's to refuse.
-        """
-        if not isinstance(field, Mapping):
-            return []
-        selector = field.get("selector") or {}
-        options = (selector.get("select") or {}).get("options")
-        if not isinstance(options, list):
-            return []
-        return [str(option) for option in options]
-
-    @staticmethod
-    def _draft_for(action: str, description: Mapping[str, Any] | None) -> dict[str, Any]:
-        """A starting declaration for a chosen action.
-
-        The name is suggested from the action; the tool's description is left
-        blank because it is the one thing only the author knows — when the
-        assistant should reach for it. Fields the action requires, and the target
-        it acts on, are drafted as parameters so the author is not typing them out
-        from a services.yaml they no longer have.
-        """
-        _, _, service_name = action.partition(".")
-        parameters: list[dict[str, Any]] = []
-        fields = (description or {}).get("fields") or {}
-        for field_name, field in fields.items():
-            if not isinstance(field, Mapping) or not field.get("required"):
-                continue
-            options = SkillSubentryFlow._select_options(field)
-            text = field_name if not options else f"{field_name}: one of {', '.join(options)}"
-            parameters.append(
-                {CONF_NAME: field_name, CONF_DESCRIPTION: text, "required": True}
-            )
-        if (description or {}).get("target"):
-            parameters.append(
-                {
-                    CONF_NAME: TargetKey.ENTITY_ID.value,
-                    CONF_DESCRIPTION: "the entity this action acts on",
-                    "required": True,
-                }
-            )
-        draft: dict[str, Any] = {
-            CONF_TOOL_NAME: service_name.replace("_", " ").title(),
-            CONF_TOOL_DESCRIPTION: "",
-            CONF_TOOL_ACTION: action,
-        }
-        if parameters:
-            draft[CONF_TOOL_PARAMETERS] = parameters
-        return draft
-
-    async def _registry_problems(self, specs: list[Any]) -> list[tuple[str, str]]:
-        """What the action registry says is wrong with these declarations.
-
-        Returns (error key, the sentence to show). This is the save-time check
-        that makes a mistake cost here instead of a silent failure in a
-        conversation three days later: the action must exist, a parameter must be
-        a field the action has or a key its target accepts, an `enum` must stay
-        inside the values the action offers, and a field the action requires must
-        be either pinned or offered.
-
-        It reads the same descriptions `homeassistant__search_actions` reads, so
-        an entity action is as valid as a service one.
-        """
-        if not specs:
+        if not actions:
             return []
         descriptions = await service.async_get_all_descriptions(self.hass)
-        problems: list[tuple[str, str]] = []
-        for spec in specs:
-            domain, _, action = spec.action.partition(".")
-            if not is_action(spec.action):
-                continue
-            described = descriptions.get(domain, {}).get(action)
-            if described is None:
-                problems.append(
-                    ("tool_action_unknown", f"'{spec.action}' is not an action Home Assistant knows.")
-                )
-                continue
-            fields = described.get("fields") or {}
-            offered = {parameter.name for parameter in spec.parameters}
-            for parameter in spec.parameters:
-                if parameter.name not in fields and parameter.name not in _TARGET_KEYS:
-                    names = ", ".join(sorted(fields)) or "none"
-                    problems.append(
-                        (
-                            "tool_parameter_unknown",
-                            f"'{parameter.name}' is not a field of '{spec.action}'. "
-                            f"That action's fields are: {names} (its target also "
-                            f"accepts {', '.join(sorted(_TARGET_KEYS))}).",
-                        )
-                    )
-                    continue
-                allowed = self._select_options(fields.get(parameter.name))
-                if allowed:
-                    outside = [v for v in parameter.enum if v not in allowed]
-                    if outside:
-                        problems.append(
-                            (
-                                "tool_parameter_enum_out_of_range",
-                                f"'{parameter.name}' of '{spec.action}' accepts only "
-                                f"{', '.join(allowed)}; {', '.join(outside)} is not one of them.",
-                            )
-                        )
-            for field_name, field in fields.items():
-                if (
-                    isinstance(field, Mapping)
-                    and field.get("required")
-                    and field_name not in spec.data
-                    and field_name not in offered
-                ):
-                    problems.append(
-                        (
-                            "tool_parameter_required_missing",
-                            f"'{spec.action}' requires '{field_name}'. Pin it in 'data' "
-                            "or offer it as a parameter.",
-                        )
-                    )
-        return problems
-
-    def _refuse_tool_errors(
-        self, step: str, user_input: dict, errors: list[str], owners: dict[str, str]
-    ) -> SubentryFlowResult:
-        """Map a tool validation failure to the string a human can act on."""
-        text = " ".join(errors).lower()
-        if "already a tool" in text:
-            # Name the skill that already declares it, so the author is told to
-            # reference it instead of writing a second copy.
-            quoted = text.split("'")[1] if "'" in text else ""
-            return self.async_show_form(
-                step_id=step,
-                data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA, user_input
-                ),
-                errors={"base": "tool_name_taken"},
-                description_placeholders={
-                    "reasons": "\n".join(errors),
-                    "declared_by": owners.get(quoted, "another skill"),
-                },
-            )
-        if "must be a list" in text or "is not a mapping" in text:
-            error = "tools_not_a_list"
-        elif "more than" in text:
-            error = "tools_too_many"
-        elif "'action'" in text:
-            error = "tool_action_invalid"
-        elif "'name'" in text:
-            error = "tool_name_invalid"
-        elif "'description'" in text:
-            error = "tool_description_invalid"
-        elif "'read_only'" in text:
-            error = "tool_read_only_invalid"
-        else:
-            error = "tools_invalid"
-        return self._refuse_with_reasons(
-            step, _CAPABILITY_SCHEMA, user_input, error, errors
-        )
+        unknown: list[str] = []
+        for action in actions:
+            domain, _, name = action.partition(".")
+            if descriptions.get(domain, {}).get(name) is None:
+                unknown.append(f"'{action}' is not an action Home Assistant knows.")
+        return unknown
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -508,124 +324,78 @@ class SkillSubentryFlow(_RefusingFlow):
             return self._refuse_with_reasons(step, _SKILL_SCHEMA, user_input, error, errors)
 
         self._draft = {"skill": skill, "exclude_id": exclude_id}
-        # An edit starts from the row's capabilities; a new skill starts from none.
-        stored = [] if exclude_id is None else self._get_reconfigure_subentry().data.get(CONF_TOOLS) or []
-        self._tools = list(stored)
+        # An edit starts from the row's grants; a new skill starts from none. The
+        # value is passed back to the picker as suggested values, in the shape the
+        # picker itself writes.
+        self._granted = (
+            [] if exclude_id is None else list(self._get_reconfigure_subentry().data.get(CONF_ACTIONS) or [])
+        )
         return None
-
-    def _for_redisplay(self, user_input: dict[str, Any]) -> dict[str, Any]:
-        """The typed values as text, so re-showing a form cannot be refused.
-
-        A `TemplateSelector` field comes back as a `Template` object; a suggested
-        value has to be a string the browser can put back in the box.
-        """
-        shown = dict(user_input)
-        if "tools" in shown:
-            shown["tools"] = self._text_of(shown["tools"])
-        return shown
 
     async def async_step_capabilities(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """What this skill may call: pick an action, then edit what it becomes."""
+        """What this skill may call. Picking the actions is the whole of it."""
         exclude_id = self._draft.get("exclude_id")
         step = "capabilities"
 
         if user_input is None:
+            # An edit starts from what the row already grants, so the picker shows
+            # the current list rather than an empty one.
             return self.async_show_form(
                 step_id=step,
                 data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA,
-                    {"tools": yaml_util.dump(self._tools) if self._tools else ""},
+                    _CAPABILITY_SCHEMA, {"actions": self._granted}
                 ),
             )
 
-        parsed, error, reason = self._parse_declarations(user_input.get("tools"))
-        if parsed is None:
+        owners = self._granted_action_owners(exclude_id)
+        actions, refused = validate_actions(user_input.get("actions"), owners)
+        if refused:
+            # The reasons are exact phrases from validate_actions — the same seam
+            # _take_skill uses, matched rather than guessed at.
+            action, why = next(iter(refused.items()))
+            if why.startswith("already granted"):
+                error = "action_taken"
+            elif why.startswith("a skill grants at most"):
+                error = "actions_too_many"
+            else:
+                error = "action_invalid"
+            granted_by = why.split("'")[1] if why.startswith("already granted") else ""
             return self._refuse_with_reasons(
                 step,
                 _CAPABILITY_SCHEMA,
-                self._for_redisplay(user_input),
-                error or "tools_invalid",
-                [reason or ""],
+                user_input,
+                error,
+                [f"'{action}' is {why}."],
+                granted_by=granted_by or "another skill",
             )
 
-        chosen = user_input.get("add_action")
-        if chosen:
-            # The picker hands back the action, possibly with the fields the UI
-            # filled in; only the action name matters here — the author writes the
-            # rest in the editor.
-            action = (
-                str(chosen.get("action")) if isinstance(chosen, Mapping) else str(chosen)
-            )
-            domain, _, service_name = action.partition(".")
-            descriptions = await service.async_get_all_descriptions(self.hass)
-            described = descriptions.get(domain, {}).get(service_name)
-            if described is None:
-                return self._refuse_with_reasons(
-                    step,
-                    _CAPABILITY_SCHEMA,
-                    self._for_redisplay(user_input),
-                    "tool_action_unknown",
-                    [f"'{action}' is not an action Home Assistant knows."],
-                )
-            self._tools = parsed + [self._draft_for(action, described)]
-            return self.async_show_form(
-                step_id=step,
-                data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA, {"tools": yaml_util.dump(self._tools)}
-                ),
-            )
-
-        owners = self._declared_tool_owners(exclude_id)
-        specs, errors = validate_tools(parsed, set(owners))
-        if errors:
-            return self._refuse_tool_errors(
-                step, self._for_redisplay(user_input), errors, owners
-            )
-
-        problems = await self._registry_problems(specs)
-        if problems:
+        unknown = await self._unknown_actions(actions)
+        if unknown:
             return self._refuse_with_reasons(
-                step,
-                _CAPABILITY_SCHEMA,
-                self._for_redisplay(user_input),
-                problems[0][0],
-                [text for _, text in problems],
+                step, _CAPABILITY_SCHEMA, user_input, "action_unknown", unknown
             )
 
-        return self._write_row(specs, exclude_id)
+        return self._write_row(actions, exclude_id)
 
-    def _write_row(self, specs: list[Any], exclude_id: str | None) -> SubentryFlowResult:
-        """Store the skill and its capabilities as this row."""
+    def _write_row(self, actions: list[str], exclude_id: str | None) -> SubentryFlowResult:
+        """Store the skill and the actions it grants as this row."""
         skill = self._draft["skill"]
 
         # The row's data, written from the validated skill field by field.
-        # `name` is deliberately absent: the row title is the name, and storing
-        # it twice is how the two would drift apart. A tool's name is stored
-        # because it is authored text with no other home — its identifier is
-        # derived from it, the same way a skill's slug is derived from the title.
+        # `name` is deliberately absent: the row title is the name, and storing it
+        # twice is how the two would drift apart. The grants are ids — nothing
+        # else about them is stored, because nothing else was authored: a granted
+        # action's description, fields and target come from the registry at the
+        # moment the assistant is asked (tools.py).
         data: dict[str, Any] = {
             CONF_SLUG: skill.slug,
             CONF_DESCRIPTION: skill.description,
             CONF_BODY: skill.body,
         }
-        if specs:
-            data[CONF_TOOLS] = [
-                {
-                    CONF_TOOL_NAME: spec.name,
-                    CONF_TOOL_DESCRIPTION: spec.description,
-                    CONF_TOOL_ACTION: spec.action,
-                    CONF_TOOL_DATA: spec.data,
-                    CONF_TOOL_READ_ONLY: spec.read_only,
-                    **({CONF_TOOL_PARAMETERS: [
-                        {CONF_NAME: p.name, CONF_DESCRIPTION: p.description,
-                         "required": p.required, **({"enum": p.enum} if p.enum else {})}
-                        for p in spec.parameters
-                    ]} if spec.parameters else {}),
-                }
-                for spec in specs
-            ]
+        if actions:
+            data[CONF_ACTIONS] = actions
         if exclude_id is None:
             return self.async_create_entry(title=skill.name, data=data)
         # Replacing the data rather than updating it: an edit that removes every

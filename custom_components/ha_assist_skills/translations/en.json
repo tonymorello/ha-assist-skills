@@ -27,7 +27,7 @@
       "step": {
         "user": {
           "title": "Add a skill",
-          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities rather than bundling them: refer to what Home Assistant already exposes — `weather.get_forecasts`, `script.morning_report`, `homeassistant__search_actions` — and the agent performs them. If the assistant you use cannot reach an action by itself, declare it under Tools: that gives this bundle one thing to call, and nothing else gains it.",
+          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities rather than bundling them: refer to what Home Assistant already exposes — `weather.get_forecasts`, `script.morning_report`, `homeassistant__search_actions` — and the agent performs them. If the assistant you use cannot reach an action by itself, the next step grants it: pick the action, and what the assistant is offered is built from what Home Assistant already documents about it.",
           "data": {
             "name": "Skill name",
             "description": "When to use it",
@@ -55,14 +55,12 @@
         },
         "capabilities": {
           "title": "What this skill may call",
-          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Declare one only for what that assistant cannot reach on its own — an action whose answer is a response, not state, like a weather forecast.\n\nPick an action and a starting declaration is written into the box: the fields that action requires, drafted as parameters. Edit it there. Submit the box with no action picked to finish.",
+          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Add an action only for what that assistant cannot reach on its own — an action whose answer is a response, like a weather forecast.\n\nPick the actions. What the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Fields filled in while picking are not stored: the assistant supplies them. Submit with none picked to finish.",
           "data": {
-            "add_action": "Add a capability from…",
-            "tools": "Capabilities (YAML)"
+            "actions": "Actions this skill may call"
           },
           "data_descriptions": {
-            "add_action": "Optional. Every action Home Assistant knows. Choosing one writes a declaration into the box below; it is not saved until you submit the box.",
-            "tools": "A YAML list; each entry declares one action, the fields you pin under `data`, and the fields the assistant may supply under `parameters`:\n\n- name: Forecast\n  description: Read a forecast from a weather entity\n  action: weather.get_forecasts\n  parameters:\n    - name: entity_id\n      description: the weather entity to read\n      required: true\n    - name: type\n      description: how fine-grained the forecast should be\n      required: true\n      enum: [hourly, twice_daily]\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`. `parameters` names fields of that action; pin a field in `data` instead when the answer should never vary. Values in `data` are rendered as Jinja when the tool is called, so an entity can be chosen from live state. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. One action per declaration — several steps together is a script. Up to 8 per skill, and no two skills in this bundle may declare the same name; the second refers to it in its procedure instead."
+            "actions": "Every action Home Assistant knows, searchable by name or by target. Each action picked becomes a tool named after the action itself — `weather.get_forecasts` is offered as `weather__get_forecasts` — so write it the same way in the procedure. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead. A capability that needs several steps together, or a value that must never vary, is a script."
           }
         }
       },
@@ -75,18 +73,10 @@
         "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",
         "body_too_long": "That procedure is over 20000 characters. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",
         "skill_invalid": "That skill was not accepted: {reasons}",
-        "tools_invalid": "The tools were not accepted: {reasons}",
-        "tools_not_a_list": "Write the tools as a YAML list, each entry starting with '- name:' followed by description and action. {reasons}",
-        "tools_too_many": "That skill declares more than 8 tools. A tool is in every prompt this bundle is enabled for, so keep the capabilities a skill needs to a few. {reasons}",
-        "tool_name_invalid": "A tool needs a name the assistant can be offered. {reasons}",
-        "tool_name_taken": "{declared_by} already declares that capability. Refer to it in this procedure instead of writing it a second time — one name for two actions would leave the assistant guessing which one it called. {reasons}",
-        "tool_description_invalid": "A tool needs a description: it is the only thing the model reads before deciding to call it. {reasons}",
-        "tool_action_invalid": "A tool's action is written as 'domain.action', for example weather.get_forecasts. {reasons}",
-        "tool_action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
-        "tool_read_only_invalid": "'read_only' is true or false — whether this capability only reads. {reasons}",
-        "tool_parameter_unknown": "That is not a field of the action you picked. Name the action's own fields — they are listed in the message. {reasons}",
-        "tool_parameter_enum_out_of_range": "The action does not offer that value. Its own list of values is in the message; keep `enum` inside it, or leave `enum` out and let the action answer. {reasons}",
-        "tool_parameter_required_missing": "The action cannot be called without that field: pin it under `data`, or offer it as a parameter. {reasons}"
+        "action_invalid": "An action is picked, not typed: choose it from the list Home Assistant provides. {reasons}",
+        "action_taken": "{granted_by} already grants that action. Name it in this procedure instead of granting it twice — the assistant would be offered one tool either way. {reasons}",
+        "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this bundle is enabled for, so keep a skill to the few it actually needs. {reasons}",
+        "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later."
       }
     }
   }

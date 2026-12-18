@@ -11,11 +11,20 @@ performs them. What the skill adds is the know-how: the order to do things in,
 where the answers actually come from here.
 
 An assistant cannot always reach an action: the read-only API a voice assistant
-typically has performs nothing. For that case a skill can **declare a capability**
-— one action, the fields you pin, and the fields the assistant may supply — and it
-is offered exactly that one thing, prefixed `ha_assist_skills__`. Nothing else
-gains it. A capability that needs several steps together is a script: Home Assistant
-already turns an exposed script into a tool.
+typically has performs nothing. For that case a skill can **grant an action**. You
+pick it from Home Assistant's own action picker and nothing else is typed: the tool
+the assistant is offered is built from what Home Assistant already documents about
+that action — its fields, the selectors it declares, what it can act on, whether it
+answers. It keeps the action's own name (`weather.get_forecasts` is offered as
+`weather__get_forecasts`), so the procedure and the tool list agree. Nothing else
+gains it.
+
+What the registry does not supply is only the prose: most actions carry no
+description, so the tool's description is assembled mechanically from the action's
+own schema — what it calls, which fields it needs, which values a field offers.
+*When* to reach for it is never guessed: that is the skill's procedure. A capability
+that needs several steps together, or a value that must never vary, is a script:
+Home Assistant already turns an exposed script into a tool.
 
 ## How it works
 
@@ -23,8 +32,8 @@ already turns an exposed script into a tool.
    "Weather"). The name is what an assistant is offered, so a second, unrelated
    set of procedures is a second entry of this integration.
 2. On its page, use **"Add skill"** to write procedures: a name, when to use it,
-   the procedure. The next step is optional: pick an action from the list Home
-   Assistant knows and a declaration is drafted for you to edit. Each skill is a
+   the procedure. The next step is optional: pick the actions this skill may call.
+   Each skill is a
    row with Home Assistant's native edit and delete.
 3. Enable the bundle **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
@@ -35,13 +44,18 @@ may contain Jinja templates over live state at no prompt cost. The procedure is
 edited with Home Assistant's template editor, which completes entity ids and
 checks the Jinja as you type.
 
-Declared actions are checked when you save, against the actions Home Assistant
-actually has — including every parameter, which must be a field of the action it
-belongs to. Pin a field under `data` when the answer should never vary; put it in
-`parameters` when the assistant should decide. Values under `data` are rendered as
-Jinja when the tool is called, so an entity can be chosen from live state. One name
-may be declared by only one skill in a bundle — the second refers to it in its
-procedure.
+Grants are checked when you save, against the actions Home Assistant actually has.
+Only the action's id is stored: what you filled in while picking it is dropped,
+because the assistant supplies those fields from what the action itself documents —
+a value that must never vary belongs in a script instead. One action may be granted
+by only one skill in a bundle; the second names it in its procedure. A skill grants
+at most 8 actions, because every grant is a tool in every prompt the bundle is
+enabled for.
+
+Tools are built when the assistant is asked, not when you save: editing a skill
+changes what is offered on the next prompt with no restart, and an action that
+stops existing simply stops being offered. What an assistant can already reach is
+untouched — a grant adds the one action it names.
 
 ## Requirements
 
@@ -54,7 +68,7 @@ custom_components/ha_assist_skills/   the integration
   model.py       the stored shape, validation, the index, rendering
   config_flow.py the bundle entry, and the skill row
   llm_api.py     one API per entry: the index prompt and the skill reader
-  tools.py       a declared capability, as a tool that calls that one action
+  tools.py       a granted action, as a tool built from Home Assistant's registry
 DESIGN.md        the blueprint, and what was verified against core
 tests/           runs against core 2026.12
 ```
@@ -63,5 +77,8 @@ tests/           runs against core 2026.12
 
 Deployed on Home Assistant 2026.12 and proven end to end through a voice
 assistant: the index reached the prompt, a skill was read on demand, and its
-Jinja rendered against live state. See `DESIGN.md` for the design, what has been
-verified against core, and what still needs a live click-through.
+Jinja rendered against live state. Grants are covered by the test suite against a
+real Home Assistant — the wire format a provider sends, the target passed through,
+a response asked for only where the action can answer — but no granted action has
+been called in a live conversation yet. See `DESIGN.md` for the design, what has
+been verified against core, and what still needs a live click-through.

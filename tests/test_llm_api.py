@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import FakeEntry, declared_tool, make_skill, replace_row, with_hass
+from conftest import FakeEntry, make_skill, replace_row, with_hass
 
 from homeassistant.helpers import llm
 
@@ -367,117 +367,161 @@ def test_unregister_is_safe_when_nothing_was_registered():
 # an edit without a re-registration, and that two bundles which want the same
 # capability hand the model one tool.
 
-FORECASTING = make_skill(
+GRANTING = make_skill(
     "k1",
     "Weather today",
     description="Use when asked about today's weather.",
-    body="Call the forecast tool.",
-    tools=[declared_tool()],
+    body="Call weather.get_forecasts with the weather entity.",
+    actions=["weather.get_forecasts"],
 )
 
 
-def test_a_declared_capability_is_offered_beside_the_reader():
-    entry = entry_with(FORECASTING)
+def register_forecasts(hass):
+    """The action the skill grants, with the description its integration writes."""
+    from homeassistant.core import SupportsResponse
+    from homeassistant.helpers import service
 
-    async def build():
-        return await api_for(entry).async_get_api_instance(context())
+    async def handler(service_call):
+        return {"forecast": [{"condition": "sunny"}]}
 
-    instance = asyncio.run(build())
-    assert [t.name for t in instance.tools] == [
-        "skills_read",
-        "ha_assist_skills__forecast-today",
-    ]
-
-
-def test_the_declared_tool_carries_the_authored_description():
-    entry = entry_with(FORECASTING)
-
-    async def build():
-        return await api_for(entry).async_get_api_instance(context())
-
-    instance = asyncio.run(build())
-    declared = instance.tools[1]
-    assert declared.description == "Today's day and night outlook."
-    assert declared.annotations.read_only is True
-
-
-def test_an_edited_declaration_reaches_the_next_prompt():
-    """Tools are compiled per instance, from the current rows: correcting a skill
-    needs no reload, and the next turn is offered the corrected action."""
-    entry = entry_with(FORECASTING)
-    entry.subentries["k1"] = replace_row(
-        entry.subentries["k1"],
-        tools=[declared_tool(name="Forecast hours", action="weather.get_forecasts")],
+    hass.services.async_register(
+        "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
+    )
+    service.async_set_service_schema(
+        hass,
+        "weather",
+        "get_forecasts",
+        {
+            "fields": {
+                "type": {
+                    "description": "How fine.",
+                    "required": True,
+                    "selector": {"select": {"options": ["hourly", "twice_daily"]}},
+                }
+            },
+            "target": {"entity": [{"domain": ["weather"]}]},
+        },
     )
 
-    async def build():
-        return await api_for(entry).async_get_api_instance(context())
 
-    instance = asyncio.run(build())
-    assert [t.name for t in instance.tools] == [
-        "skills_read",
-        "ha_assist_skills__forecast-hours",
-    ]
+def instance_of(entry, prepare=None):
+    """An API instance built against a real Home Assistant — the tools a bundle
+    grants are read from the live registry, so they need one."""
+
+    async def run(hass):
+        if prepare is not None:
+            prepare(hass)
+        return await EntryAPI(hass, entry, api_id_for(entry)).async_get_api_instance(context())
+
+    return with_hass(run)
 
 
-def test_a_skill_with_no_tools_offers_nothing_extra():
-    entry = entry_with(make_skill("k1", "Weather today"))
+def test_a_granted_action_is_offered_beside_the_reader():
+    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    assert [t.name for t in instance.tools] == ["skills_read", "weather__get_forecasts"]
 
-    async def build():
-        return await api_for(entry).async_get_api_instance(context())
 
-    instance = asyncio.run(build())
+def test_the_granted_tool_is_the_actions_own_description_and_fields():
+    """Nothing here was authored by us: the text and the options are what the
+    integration that owns the action published."""
+    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    granted = instance.tools[1]
+    from probatio import to_openapi
+
+    spec = to_openapi(granted.parameters, custom_serializer=llm.selector_serializer)
+    assert granted.integration == "ha_assist_skills"
+    assert spec["properties"]["type"]["description"] == "How fine."
+    assert spec["properties"]["type"]["enum"] == ["hourly", "twice_daily"]
+    assert spec["required"] == ["type"]
+
+
+def test_an_edited_grant_reaches_the_next_prompt():
+    """Tools are built per instance, from the current rows: changing what a skill
+    grants needs no reload, and the next turn is offered the new action."""
+    entry = entry_with(GRANTING)
+
+    def prepare(hass):
+        register_forecasts(hass)
+        hass.services.async_register("light", "turn_on", lambda call: None)
+        entry.subentries["k1"] = replace_row(
+            entry.subentries["k1"], actions=["light.turn_on"]
+        )
+
+    instance = instance_of(entry, prepare)
+    assert [t.name for t in instance.tools] == ["skills_read", "light__turn_on"]
+
+
+def test_a_granted_action_that_is_gone_is_simply_not_offered():
+    """A bundle whose action no longer exists hands the assistant nothing extra
+    rather than a tool that only fails."""
+    instance = instance_of(entry_with(GRANTING))
     assert [t.name for t in instance.tools] == ["skills_read"]
 
 
-def merged(api_ids: list[tuple[str, list]]):
+def test_a_skill_with_no_grants_offers_nothing_extra():
+    instance = instance_of(entry_with(make_skill("k1", "Weather today")), register_forecasts)
+    assert [t.name for t in instance.tools] == ["skills_read"]
+
+
+def merged_api(api_ids: list[tuple[str, str, list]], prepare=None):
     """Two bundles merged the way a conversation merges the APIs its profile
-    enables — which is where duplicate capabilities would show up twice."""
-    apis = [
-        api_for(entry_with(*rows, title=title, api_id=api_id))
-        for api_id, title, rows in api_ids
-    ]
-    merged_api = llm.MergedAPI(apis)
+    enables — which is where duplicate grants would show up twice. The APIs are
+    built inside the instance, because their grants are read from its registry."""
 
-    async def build():
-        return await merged_api.async_get_api_instance(context())
-
-    return asyncio.run(build())
-
-
-def test_two_bundles_with_the_same_capability_offer_it_once():
-    """`MergedAPI` dedupes by equality, so the capability the author wrote twice
-    is one tool and one description, not two namespaced copies."""
-    instance = merged(
-        [
-            ("ha_assist_skills_weather", "Weather", [FORECASTING]),
-            ("ha_assist_skills_forecasts", "Forecasts", [FORECASTING]),
+    async def run(hass):
+        if prepare is not None:
+            prepare(hass)
+        apis = [
+            EntryAPI(hass, entry_with(*rows, title=title, api_id=api_id), api_id)
+            for api_id, title, rows in api_ids
         ]
-    )
-    assert [t.name for t in instance.tools].count("ha_assist_skills__forecast-today") == 1
+        return await llm.MergedAPI(apis).async_get_api_instance(context())
+
+    return with_hass(run)
 
 
-def test_two_different_definitions_of_a_name_stay_separate():
-    """Where the definitions differ, they are different capabilities: core
-    namespaces both so the model can tell which bundle it is calling."""
-    instance = merged(
+def test_two_bundles_granting_the_same_action_offer_it_once():
+    """`MergedAPI` dedupes by equality, so an action granted in two bundles is
+    one tool with one description, not two namespaced copies."""
+    instance = merged_api(
         [
-            ("ha_assist_skills_weather", "Weather", [FORECASTING]),
-            (
-                "ha_assist_skills_forecasts",
-                "Forecasts",
-                [
-                    make_skill(
-                        "k1",
-                        "Weather today",
-                        description="Use when asked.",
-                        body="Call the forecast tool.",
-                        tools=[declared_tool(name="forecast today", data={"type": "hourly"})],
-                    )
-                ],
-            ),
-        ]
+            ("ha_assist_skills_weather", "Weather", [GRANTING]),
+            ("ha_assist_skills_forecasts", "Forecasts", [GRANTING]),
+        ],
+        register_forecasts,
     )
-    names = [t.name for t in instance.tools]
-    assert sum("forecast-today" in name for name in names) == 2
-    assert any(name != "ha_assist_skills__forecast-today" for name in names)
+    assert [t.name for t in instance.tools].count("weather__get_forecasts") == 1
+
+
+def test_the_instance_carries_the_serializer_a_provider_needs():
+    """A provider renders tool parameters to JSON through this hook; without it a
+    Selector object reaches the codec and the whole prompt fails, not just our
+    tool. Every granted tool has selectors, so this API supplies the serializer."""
+    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    assert instance.custom_serializer is not None
+
+
+def test_a_provider_can_render_a_granted_tool():
+    """`ha-local-openai`'s `_format_tool`, reproduced: the OpenAPI it sends for a
+    tool we synthesised from a bare action id."""
+    import json
+
+    from probatio import to_openapi
+
+    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    granted = instance.tools[1]
+    schema = to_openapi(granted.parameters, custom_serializer=instance.custom_serializer)
+    payload = json.dumps(
+        {"type": "function", "name": granted.name, "description": granted.description,
+         "parameters": schema, "strict": False}
+    )
+    assert '"weather__get_forecasts"' in payload
+    assert "hourly" in payload and "twice_daily" in payload
+    assert "target" in schema["properties"]
+
+
+def test_the_merged_instance_keeps_a_serializer():
+    instance = merged_api(
+        [("ha_assist_skills_weather", "Weather", [GRANTING])], register_forecasts
+    )
+    assert instance.custom_serializer is not None

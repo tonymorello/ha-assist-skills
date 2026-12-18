@@ -28,31 +28,18 @@ CONF_BODY = "body"  # markdown procedure; may contain Jinja
 # given one thing to call instead of the whole action registry. Declaring one is
 # how a skill reaches data that only an action returns — a weather forecast is
 # not in any entity's attributes.
-CONF_TOOLS = "tools"  # a list, each entry {name, description, action, data, read_only}
-CONF_TOOL_NAME = "name"  # display name; the identifier is its slug, as with skills
-CONF_TOOL_DESCRIPTION = "description"  # what the assistant is told the tool does
-CONF_TOOL_ACTION = "action"  # 'domain.action', validated against the action registry
-CONF_TOOL_DATA = "data"  # the fields of the action, including entity_id
-CONF_TOOL_READ_ONLY = "read_only"
-CONF_TOOL_PARAMETERS = "parameters"  # the author's statement; core defaults to unsafe
+# A skill grants actions, and nothing else: each one becomes a tool built from
+# the action's own description in Home Assistant's registry (see tools.py). This
+# is how a skill reaches data only an action returns — a weather forecast is not
+# in any entity's attributes — without any of it being authored here.
+CONF_ACTIONS = "actions"  # a list of 'domain.action' ids
 
-# Tools are in every prompt the bundle is enabled for — one schema each, so a
-# bundle's capabilities stay few.
-MAX_TOOLS_PER_SKILL = 8
-# A parameter is in every prompt the bundle is enabled for, so a tool may carry
-# few of them and each description stays short.
-MAX_PARAMS_PER_TOOL = 6
-MAX_PARAM_NAME = 40
-MAX_PARAM_DESCRIPTION = 200
-MAX_TOOL_NAME = 64
-MAX_TOOL_DESCRIPTION = 200
-
-# Core only rewrites a tool name when two APIs collide (`helpers/llm.py`), so a
-# tool shipped without a prefix would go out bare and could shadow another
-# integration's. We namespace ourselves, the way core's own tools do.
-TOOL_NAME_PREFIX = f"{DOMAIN}__"
+# A granted action is a tool in every prompt the bundle is enabled for, so a
+# skill's capabilities stay few.
+MAX_ACTIONS_PER_SKILL = 8
 
 # Legacy keys, read only to move an old entry into this shape.
+CONF_TOOLS_LEGACY = "tools"  # 0.4.0 authored declarations; a grant is an id now
 CONF_SET = "set"  # skill rows pointed at a set subentry
 CONF_NAME = "name"  # a row whose name was stored beside its title
 CONF_SKILLS = "skills"  # skills were stored inside a set's data

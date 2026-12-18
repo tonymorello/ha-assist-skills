@@ -117,7 +117,7 @@ def test_placeholders_are_the_ones_the_flow_supplies():
 
     raw = json.dumps(strings()["config_subentries"])
     used = set(re.findall(r"\{(\w+)\}", raw))
-    assert used == {"slug", "reasons", "declared_by"}, f"the row strings ask for {sorted(used)}"
+    assert used == {"slug", "reasons", "granted_by"}, f"the row strings ask for {sorted(used)}"
     for name in used:
         assert f'"{name}"' in source, f"{name} is asked for but never supplied"
 
@@ -132,14 +132,14 @@ def test_the_stated_limits_are_the_limits_the_code_enforces():
         MAX_SKILL_BODY,
         MAX_SKILL_DESCRIPTION,
         MAX_SKILL_NAME,
-        MAX_TOOLS_PER_SKILL,
+        MAX_ACTIONS_PER_SKILL,
     )
 
     raw = json.dumps(strings())
     for limit in (MAX_SKILL_NAME, MAX_SKILL_DESCRIPTION, MAX_SKILL_BODY):
         assert f"{limit} characters" in raw, f"the {limit} limit is not stated anywhere"
     # The cap on capabilities is stated as a count, not a length.
-    assert f"{MAX_TOOLS_PER_SKILL} tools" in raw, "the tool cap is not stated anywhere"
+    assert f"{MAX_ACTIONS_PER_SKILL} actions" in raw, "the grant cap is not stated anywhere"
 
 
 def test_no_message_mentions_the_retired_group():

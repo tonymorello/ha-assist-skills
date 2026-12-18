@@ -34,7 +34,7 @@ from homeassistant.helpers import config_validation as cv, llm
 from .const import CONF_API_ID, DOMAIN
 from .model import (
     SkillBundle,
-    all_tools,
+    all_actions,
     find_skill,
     index_text,
     parse_bundle,
@@ -42,7 +42,7 @@ from .model import (
     skills_of,
     slug_for,
 )
-from .tools import skill_tools
+from .tools import grant_tools
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,14 +131,23 @@ class EntryAPI(llm.API):
         # learns the bundle exists and that a human has to fill it, rather than
         # guessing.
         tools = [] if not bundle.skills else [ReadSkillTool(self._bundle)]
-        # Declared capabilities are built per instance, from the current rows:
-        # an edited tool takes effect on the next prompt, with no re-registration.
-        tools.extend(skill_tools(all_tools(bundle)))
+        # The actions the bundle grants become tools here, per instance, read from
+        # the live registry: an edited skill changes what the assistant is offered
+        # on its next prompt with no re-registration, and an action that stops
+        # existing simply stops being offered.
+        tools.extend(grant_tools(self.hass, all_actions(bundle)))
         return llm.APIInstance(
             api=self,
             api_prompt=index_text(bundle),
             llm_context=llm_context,
             tools=tools,
+            # A provider renders a tool's parameters into JSON through this hook.
+            # Without it, `to_openapi` meets a Selector object and raises — which
+            # would break every prompt of an agent given this bundle. Core merges
+            # the serializers of the APIs an agent has enabled, so an API that
+            # offers none is only safe when another covers it; every granted tool
+            # here has selectors, so this one covers itself.
+            custom_serializer=llm.selector_serializer,
         )
 
 

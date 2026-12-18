@@ -57,7 +57,7 @@ only row type is a skill.
 | Tool contracts, API registry, merging | `helpers/llm.py` — `async_register_api`, `API`, `APIInstance`, `MergedAPI` |
 | Enablement | the agent integration's multi-select, built from `llm.async_get_apis()` |
 | **Bundles** | config entries — the unit a human manages and an assistant enables |
-| **Declared capabilities** | a skill's `tools` field, compiled into `llm.Tool` objects on that bundle's API |
+| **Granted actions** | a skill's `actions` list — ids only; the `llm.Tool` is built from core's action description at prompt time |
 | **Skills** | config subentries of a bundle: add, edit, delete are native |
 | **The index + the reader** | one `llm.API` per entry |
 
@@ -103,7 +103,7 @@ just saves the model a turn.)
 The entry bounds the prompt cost; the read bounds the body cost. That pairing is
 the whole discipline.
 
-## Declared capabilities
+## Granted actions
 
 A skill's procedure names actions; naming one is not the same as being able to
 call it. On the live install Janet cannot reach `weather.get_forecasts`: the tool
@@ -112,104 +112,86 @@ that performs an action (`homeassistant__call_action`) lives only on core's
 does not enable. The `assist` row she has gives one read-only tool and a YAML
 overview of exposed entities; a weather entity's attributes carry no forecast, and
 the `HassGetWeather` intent returns the entity's state. So a forecast is data no
-read-only path produces.
+read-only path produces. Enabling core's admin API instead would give an assistant
+every action in the registry, and would fail the whole turn for a non-admin caller
+because `requires_admin` is checked on the *merged* API.
 
-So a skill may declare the action it needs. Authoring is its own step after the
-procedure: an `ActionSelector` over every action Home Assistant knows, and the
-declarations themselves in a template-backed editor — YAML parsed when the step is
-submitted, Jinja rendered inside string values when the tool is called. Picking an
-action drafts the declaration into the box (the action's required fields and its
-target, as parameters; the tool's own description left blank, because only the
-author knows when the assistant should reach for it); the author edits it and
-submits the box.
+So a skill grants the action it needs — and a grant is the action's id and nothing
+else. The capability step is Home Assistant's own `ActionSelector` over every
+action the system knows: searchable by name or by target, showing the action's real
+fields with their real controls. What you fill in while picking is not stored,
+because the assistant supplies those fields at call time; a value that must never
+vary belongs in a script. Nothing is typed about a capability: no name, no
+description, no parameter list, and therefore nothing to keep in sync when an
+integration changes its action.
 
-```yaml
-- name: Forecast
-  description: Read a forecast from a weather entity
-  action: weather.get_forecasts
-  parameters:
-    - name: entity_id
-      description: the weather entity to read
-      required: true
-    - name: type
-      description: how fine-grained the forecast should be
-      required: true
-      enum: [hourly, twice_daily]
-  read_only: true
-```
+The tool is built when the assistant is asked, from the same cache
+`helpers/llm.py:789-848` reads (`async_get_cached_service_description`): the
+action's fields with the selectors it declares, its target constraints, and whether
+it returns a response. It carries the action's own name with `.` replaced by `__`
+— core's convention — so a procedure written as `weather.get_forecasts` and the
+tool list agree without anyone translating between them. The index names the grants
+for the same reason.
 
-That becomes a tool named `ha_assist_skills__forecast` whose arguments are exactly
-the fields the assistant is allowed to decide. `data` is the opposite half: fields
-the author pins, so the answer never varies — and a field may be pinned *or*
-offered, never both. `parameters` is validated against the action's own description
-before anything is stored: an unknown field name, an `enum` value the action does
-not offer, and a required field that is neither pinned nor offered are all refused
-at save, because each of them would otherwise cost a call that fails every time
-and a message in a conversation instead of a dialog.
+Two things the cache does not give us are handled rather than hidden:
 
-The schema is built the way core's own tools build theirs (`components/config/llm.py`):
-`probatio` markers carrying descriptions, `All(str, Strip, NonEmpty)` for open
-strings and `All(str, Lower, In([...]))` for enumerated ones, called inside
-`async_call` to validate and coerce what the model sent. Selectors do not belong in
-a tool's `parameters` — they belong in config flows.
-
-One action per declaration is the limit: an action with a response is a tool, and
-a capability that needs several steps together is a script, which core already
-exposes as `script__<name>` with the UI's code assistance and validation. This is
-why the design no longer says "we execute nothing" — it says a skill grants itself
-exactly the actions it names, and nothing else gains them. Enabling core's admin
-API instead would give an assistant every action in the registry, and would fail
-the whole turn for a non-admin caller because `requires_admin` is checked on the
-*merged* API.
+- **Description.** Only 88 of the live registry's 423 actions carry prose, and 36
+  carry field descriptions. Where the registry is silent, the description is
+  assembled from the action's own schema: what it calls, which fields are required,
+  what values a select field offers, whether an answer is returned. Mechanical on
+  purpose — it states what the tool needs and leaves *when* to use it to the
+  skill's procedure, which is the half only a human can write.
+- **`read_only`.** `ToolAnnotations` defaults are the least safe case (write,
+  destructive, open-world), and a grant has no author to ask. Core's own
+  `ActionTool` ships those defaults too, so a granted action is presented as
+  possibly destructive, which is the honest answer for an arbitrary action. A skill
+  that needs a capability asserted as safe is a script.
 
 The rules that keep it small, in the order they are enforced:
 
-1. **One name per bundle, at save.** A second skill that declares a name another
-   row in the same entry already has is refused, and the message names the row
-   that owns it. The friction is deliberate: it tells you the capability exists
-   instead of letting you fork it silently.
-2. **Skills reference, not re-declare.** A procedure says "call
-   `ha_assist_skills__forecast-today`"; one row owns the definition. The index
-   already lists names and descriptions, so the assistant knows what exists before
-   it reads anything.
-3. **Identical definitions across bundles collapse.** `Tool` declares equality as
-   the dedupe mechanism (`helpers/llm.py`), so `SkillTool.__eq__` compares the
-   action and its fields: `MergedAPI` hands the assistant one tool, not two
-   namespaced copies. Different definitions stay separate and get namespaced —
-   they are different capabilities.
-4. **We prefix names ourselves.** Core rewrites a name only when two APIs collide,
-   so an unprefixed name could shadow core's or Music Assistant's.
+1. **One action per bundle, at save.** A second skill granting an action another
+   row already grants is refused, and the message names the row that owns it. The
+   assistant would be offered one tool either way; the friction points the author at
+   the capability that exists instead of letting them fork it silently.
+2. **Skills reference, not re-grant.** A procedure says "call
+   `weather__get_forecasts`"; one row owns the grant. The index lists the names, so
+   the assistant knows what exists before it reads anything.
+3. **Existence, at save and at call.** The step checks the id against
+   `helpers/service.async_get_all_descriptions(hass)` — the same registry
+   `search_actions` reads — so a typo costs a dialog, not a silent failure three
+   days later. At call time the registry is checked first: a row outlives the
+   integration that provided its action, and the assistant is told that a human needs
+   to correct the skill.
+4. **Grants are compiled per API instance**, from the current rows: an edit changes
+   what the next prompt offers with no re-registration, and an action that is gone
+   simply stops being offered.
+5. **Equality is the action id.** `MergedAPI` dedupes merged tools by equality, so
+   two bundles granting the same action hand the model one tool, not two namespaced
+   copies.
 
-Two things are authored rather than guessed:
+Calling it follows core's own `CallActionTool`: the fields go as the action's data,
+the target goes as `target` — so an area or a device becomes its entities the way a
+script's target does — a response is asked for only where `supports_response` says
+the action can give one, and the answer comes back under `response`, the key core
+uses. A bad field or a failing action returns a tool error naming the field or the
+action; the model's mistake stays the model's to correct, and the house's stays a
+human's to see.
 
-- **`read_only`.** `ToolAnnotations` defaults are the least safe case
-  (write, destructive, open-world), so an undeclared query tool would be
-  presented as something that changes the house.
-- **The action id.** Checked at save against `helpers/service.
-  async_get_all_descriptions(hass)` — the same registry `search_actions` reads —
-  so a typo costs you in the dialog, not a silent failure in a conversation three
-  days later. At call time the action is checked again: a row can outlive the
-  integration that provided it, and the assistant is told that.
-
-There is no YAML editor selector in 2026.12, so the field is a `TextSelector`
-with `multiline: true`; the step parses it and refuses what it cannot read, and a
-reconfigure starts from the stored list dumped back as YAML.
-
-Capabilities are compiled per API instance, from the current rows — an edit takes
-effect on the next prompt with no re-registration, the same way the reader reads
-rows live.
+One action per grant is the limit: a capability that needs several steps together is
+a script, which core already exposes as `script__<name>` with the UI's code
+assistance and validation. That is why the design no longer says "we execute
+nothing" — it says a skill grants itself exactly the actions it names, and nothing
+else gains them.
 
 ## Storage
 
 Skills are config subentries, so they are edited in the UI, backed up by Home
 Assistant, and need no SSH, no file deploy, and no second store. A skill holds a
-slug derived from its name, a description, a body, and optionally a list of
-declared capabilities (`name`, `description`, `action`, `data`, `read_only`, and the
-`parameters` the assistant may fill in). Its
-name is stored once, as the row title; `slug` is kept because the assistant reads
-skills by identifier and a name is not an identifier. A tool's name is stored
-because it is authored text with no other home; its identifier is derived from it
-the same way.
+slug derived from its name, a description, a body, and optionally an `actions` list
+of `domain.action` ids. Its name is stored once, as the row title; `slug` is kept
+because the assistant reads skills by identifier and a name is not an identifier.
+Nothing else about a grant is stored: it has no authored text, and the registry is
+its source, so a second copy would only be a thing to keep in sync.
 
 The entry's `api_id` is written once, at first setup, and never recomputed.
 Renaming an entry changes the label an assistant sees and re-offers the same API
@@ -219,7 +201,8 @@ its entry id as a suffix) instead of failing to register.
 
 Entries written in the earlier shapes are flattened at setup, before anything is
 offered: skills stored inside a set's data become rows; a row that still names a
-set has the stale field stripped; an empty set row is retired. A set whose stored
+set, or carries the 0.4.0 `tools` declarations nothing reads now, has the stale
+field stripped; an empty set row is retired. A set whose stored
 list holds anything invalid is left untouched and reported, rather than
 half-migrated, so nothing is ever stored twice — what a broken skill should
 become is a human's call.
@@ -253,13 +236,15 @@ changes — `model.parse_bundle` is already the only reader.
 - **B5 — flatten.** Done in code, awaiting a live pass: the `skill_set` type is
   gone, skills are subentries of the entry, one API per entry, and the
   migration/orphan bookkeeping above replaces the rules that tracked sets.
-- **B6 — declared capabilities.** Done in code: the capability step, drafted
-  parameters, save-time action
-  validation, per-bundle name uniqueness with the owner named, self-prefixed tool
-  names, equality so two bundles wanting one capability offer it once, and
-  annotations from the author's `read_only`. Aiming at the exact gap observed on
-  VM106 — a voice assistant with no path to `weather.get_forecasts`. Not yet
-  exercised in a live turn.
+- **B6 — granted actions.** Done in code: the capability step as core's own action
+  picker, ids stored and nothing else, tools built at prompt time from the
+  registry's cached description, a description assembled where the registry is
+  silent, the target passed through for core to resolve, responses asked for only
+  where the action can answer, per-bundle uniqueness with the owner named, the
+  action's own name as the tool name, equality so two bundles granting one action
+  offer it once, and existence checked at save and at call. Aiming at the exact gap
+  observed on VM106 — a voice assistant with no path to `weather.get_forecasts`.
+  Not yet exercised in a live turn.
 - **B7 — agents authoring skills, and a review surface.** Deferred until the next
   live run shows what agents actually want to write.
 
@@ -284,15 +269,18 @@ steps driven directly (`test_flow_steps.py` — a subentry flow needs only
 `config_entries.async_get_known_entry` resolves the entry), the form schemas
 serialized exactly as core serializes them for the frontend, the template field
 accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the
-capability step drafting a declaration from an action's own description and
-refusing parameters that action does not have, declared tools called
-through a real service registry (fields passed through as authored, a response
-asked for only when `supports_response` says there is one, a missing or failing
-action reported as a message), equality and merge behaviour through
-`llm.MergedAPI` (same declaration offered once, different definitions namespaced
-and kept apart), the form refusing unparseable YAML, a non-list, an action the
-registry does not know, and a name another row owns — with that row named — and a
-strings-completeness guard (every error key has text, nothing unused, no angle
+grants storing only the id picked (the fields filled in while picking are dropped),
+the form refusing a value that is not an action id, an action the registry does not
+know, a grant another row owns — with that row named — and more than the cap,
+granted tools built against a real service registry and called through it
+(the action's own fields and selectors offered, the target passed as a target and
+reaching the handler that way, a response asked for only when `supports_response`
+says there is one, an action that is gone or a failing action reported as a message
+naming the action), the OpenAPI a provider is actually sent for a synthesised tool
+(with core's own selector serializer), equality and merge behaviour through
+`llm.MergedAPI` (the same grant offered once, and the merged instance keeping a
+serializer), the index naming a grant by exactly the name the tool is offered
+under, and a strings-completeness guard (every error key has text, nothing unused, no angle
 brackets, every placeholder is one the flow supplies, and the limits stated in the
 messages are the limits the code enforces).
 
@@ -346,12 +334,13 @@ Still unproven:
    entry title, after this flattening. (It appeared for the per-set API before.)
 4. The brand icon rendering after a restart — the files are in the path core
    reads, and nothing has observed it yet.
-5. A declared capability in a live turn: the dialog accepting the YAML, the tool
-   appearing in the model's tool list, and Janet using it to answer a forecast
-   question instead of reading entity state.
-6. Whether ha-local-openai renders a zero-argument tool schema the way its
-   provider expects (the formatter reads `tool.parameters`; our tools are empty
-   schemas).
+5. A granted action in a live turn: the picker offering `weather.get_forecasts`,
+   the tool appearing in the model's tool list under that name, and Janet using it
+   to answer a forecast question instead of reading entity state. This is the whole
+   point of the feature and nothing has exercised it yet.
+6. Whether a synthesised description is enough for a model to pick the right action
+   (it is assembled from the schema where the registry is silent — the wire format
+   is tested, the model's choice is not).
 7. Two bundles as two entries, end to end, including the id suffix on a title
    collision.
 
@@ -360,17 +349,21 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-Flattened, with declared capabilities and their parameters on top of it: 164 tests
-passing locally. **The capability step has never been driven in a live dialog** —
-no restart has happened since the tools work, so nothing has been observed on the
-frontend, and no declared tool has been called in a conversation yet.
-Everything on disk is on VM106 — the six modules, manifest, strings, translations,
-brand assets — and every hash matches; one restart is what remains. That entry is
-empty, so the flattening migration is a no-op and the worst case is a logged setup
-error.
+Grants instead of authored declarations: 160 tests passing locally. **The capability
+step has not been driven in a live dialog since this change**, and no granted action
+has been called in a conversation yet — the tools are built against a real Home
+Assistant in tests, not yet against a model's choices.
 
-The first thing worth doing after the restart is declaring a forecast tool on a
-weather skill and asking Janet what tomorrow looks like: that is the gap this
-feature was aimed at, and nothing has exercised it yet.
+Two findings worth recording, both from the tests rather than from the plan: a tool
+whose parameters contain selectors needs `custom_serializer` on the API instance or
+`to_openapi` raises, which would break every prompt of an agent given the bundle —
+our instance supplies core's `selector_serializer`; and core rejects feature integers
+in a service description's target and drops the target with a warning, so
+`_target_config` drops them rather than handing a selector that would refuse.
+
+Deployed to VM106 after the 0.4.0 build: the modules, manifest, strings and
+translations, hash-verified. The live "Weather" skill has no stored capabilities, so
+nothing is orphaned by this change; the first thing worth doing is granting
+`weather.get_forecasts` on that skill and asking Janet what tomorrow looks like.
 
 Nothing is pushed: Git has no remote, and Gitea is Tony's call.

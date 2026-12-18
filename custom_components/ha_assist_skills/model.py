@@ -34,83 +34,38 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.template import Template
 
 from .const import (
+    CONF_ACTIONS,
     CONF_BODY,
     CONF_DESCRIPTION,
     CONF_NAME,
     CONF_SET,
     CONF_SKILLS,
     CONF_SLUG,
-    CONF_TOOL_ACTION,
-    CONF_TOOL_DATA,
-    CONF_TOOL_DESCRIPTION,
-    CONF_TOOL_NAME,
-    CONF_TOOL_PARAMETERS,
-    CONF_TOOL_READ_ONLY,
-    CONF_TOOLS,
-    MAX_PARAM_DESCRIPTION,
-    MAX_PARAM_NAME,
-    MAX_PARAMS_PER_TOOL,
+    MAX_ACTIONS_PER_SKILL,
     MAX_SKILL_BODY,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
     MAX_SKILL_SLUG,
-    MAX_TOOL_DESCRIPTION,
-    MAX_TOOL_NAME,
-    MAX_TOOLS_PER_SKILL,
+    CONF_TOOLS_LEGACY,
     SUBENTRY_TYPE_SET_LEGACY,
     SUBENTRY_TYPE_SKILL,
 )
 
 
 @dataclass(slots=True)
-class ParameterSpec:
-    """One field of an action the assistant is allowed to supply.
-
-    `name` is the action's own field name — the model is offered that name, so
-    an invented one would be a call the action refuses. `enum` constrains the
-    value to the action's own options where it has them; leaving it out passes
-    through whatever the model chooses and lets the action answer.
-    """
-
-    name: str
-    description: str
-    required: bool = False
-    enum: list[str] = field(default_factory=list)
-
-
-@dataclass(slots=True)
-class ToolSpec:
-    """One capability a skill declares: exactly one action, with its fields.
-
-    Fields the assistant supplies are `parameters`; fields written by the author
-    are `data`. A capability needing several actions is a script — Home Assistant
-    exposes exposed scripts as tools itself (`components/script/llm.py`), better
-    than a second mechanism here.
-
-    The slug is derived from the name the same way a skill's is, so what the
-    author typed as a display name is what the assistant is offered. `read_only`
-    is the author's statement, not our guess: Home Assistant treats a tool that
-    declares nothing as writing, destructive and open-world (`helpers/llm.py`).
-    """
-
-    slug: str
-    name: str
-    description: str
-    action: str
-    data: dict[str, Any] = field(default_factory=dict)
-    parameters: list[ParameterSpec] = field(default_factory=list)
-    read_only: bool = False
-
-
-@dataclass(slots=True)
 class Skill:
-    """One procedure the assistant can read, and what it grants itself."""
+    """One procedure the assistant can read, and the actions it grants.
+
+    ``actions`` are ``domain.action`` ids and nothing more: the tool a grant
+    becomes is built from Home Assistant's own registry (see tools.py), so
+    granting a capability is a choice, not a document.
+    """
 
     slug: str
     name: str
     description: str
     body: str
-    tools: list[ToolSpec] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -154,217 +109,92 @@ def stored_slug(raw: Any) -> str:
     return slug or slug_for(str(raw.get(CONF_NAME) or ""))
 
 
-_FIELD_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+_ACTION_RE = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 
 
 def is_action(value: str) -> bool:
-    """`domain.action`, both halves present. The same shape cv.service accepts."""
-    domain, _, action = value.partition(".")
-    return bool(domain) and bool(action) and "." not in action
+    """True if the text reads as an action: a domain, then an action name.
 
-
-def is_field_name(value: str) -> bool:
-    """An action field name: a lowercase key, nothing dotted or spaced."""
-    return bool(value) and value == value.strip().lower() and _FIELD_NAME_RE.fullmatch(value) is not None
-
-
-def validate_parameter(raw: Any, taken: set[str]) -> tuple[ParameterSpec | None, list[str]]:
-    """One parameter of a declared capability, or the errors naming what failed.
-
-    Whether the name is really a field of the action is decided by the config
-    flow, which has the action registry; here we only decide the shape.
+    Only the shape — whether it exists is the registry's to say, and the form
+    offers actions from the picker rather than accepting typed text. A grant is an
+    id and nothing else, so this is the whole of what we decide about it here.
     """
-    if not isinstance(raw, Mapping):
-        return None, ["a parameter is not a mapping of name and description"]
-
-    errors: list[str] = []
-    name = str(raw.get(CONF_NAME) or "").strip()
-    description = str(raw.get(CONF_DESCRIPTION) or "").strip()
-    required = raw.get("required", False)
-    enum = raw.get("enum")
-
-    if not name:
-        errors.append("'name' is required — the model is offered this name")
-    elif len(name) > MAX_PARAM_NAME:
-        errors.append(f"'name' is over {MAX_PARAM_NAME} characters")
-    elif not is_field_name(name):
-        errors.append(
-            f"'name' is not an action field name: {name!r} — use a lowercase key "
-            "like 'entity_id'"
-        )
-    elif name in taken:
-        errors.append(f"'{name}' is declared twice on this tool")
-    if not description:
-        errors.append(
-            "'description' is required — it is how the model knows what to put here"
-        )
-    elif len(description) > MAX_PARAM_DESCRIPTION:
-        errors.append(f"'description' is over {MAX_PARAM_DESCRIPTION} characters")
-    if not isinstance(required, bool):
-        errors.append("'required' must be true or false")
-    if enum is not None:
-        if not isinstance(enum, list) or not enum:
-            errors.append("'enum' must be a non-empty list of allowed values")
-        elif any(not isinstance(v, str) or not v.strip() for v in enum):
-            errors.append("'enum' must contain only non-empty strings")
-        elif len(enum) > 20:
-            errors.append("'enum' is over 20 values")
-
-    if errors:
-        return None, errors
-    return (
-        ParameterSpec(
-            name=name,
-            description=description,
-            required=bool(required),
-            enum=[str(v).strip() for v in enum] if enum else [],
-        ),
-        [],
-    )
+    return bool(_ACTION_RE.fullmatch(value.strip()))
 
 
-def validate_tool(raw: Any, taken: set[str]) -> tuple[ToolSpec | None, list[str]]:
-    """One declared capability, or the errors naming the field that failed.
+def action_ids_of_row(raw: Any) -> list[str]:
+    """The action ids a stored row grants, however invalid the rest of it is.
 
-    `taken` holds the tool slugs already declared in this bundle, across every
-    skill: one name for two different actions would leave the assistant guessing
-    which one it called.
+    The form needs these to refuse a second grant of the same action: a
+    half-written row still occupies what it names, so a broken row must not make
+    that action look free.
     """
-    if not isinstance(raw, Mapping):
-        return None, ["a tool is not a mapping of name, description and action"]
-
-    errors: list[str] = []
-    name = str(raw.get(CONF_TOOL_NAME) or "").strip()
-    description = str(raw.get(CONF_TOOL_DESCRIPTION) or "").strip()
-    action = str(raw.get(CONF_TOOL_ACTION) or "").strip()
-    data = raw.get(CONF_TOOL_DATA)
-    read_only = raw.get(CONF_TOOL_READ_ONLY, False)
-    raw_parameters = raw.get(CONF_TOOL_PARAMETERS)
-
-    if not name:
-        errors.append("'name' is required — the assistant is offered this name")
-    elif len(name) > MAX_TOOL_NAME:
-        errors.append(f"'name' is over {MAX_TOOL_NAME} characters")
-    if not description:
-        errors.append(
-            "'description' is required — it is the only thing the model reads "
-            "before deciding to call this tool"
-        )
-    elif len(description) > MAX_TOOL_DESCRIPTION:
-        errors.append(f"'description' is over {MAX_TOOL_DESCRIPTION} characters")
-    if not action:
-        errors.append(
-            "'action' is required — write it as 'domain.action', e.g. "
-            "'weather.get_forecasts'"
-        )
-    elif not is_action(action):
-        errors.append(f"'action' is not 'domain.action': {action!r}")
-    if data is not None and not isinstance(data, Mapping):
-        errors.append("'data' must be a mapping of the action's fields")
-    if not isinstance(read_only, bool):
-        errors.append("'read_only' must be true or false")
-
-    slug = slug_for(name) if name else ""
-    if slug and len(slug) > MAX_SKILL_SLUG:
-        errors.append(
-            f"'name' is too long to become a tool name ({MAX_SKILL_SLUG} characters max)"
-        )
-    elif slug and slug in taken:
-        errors.append(f"'{slug}' is already a tool in this bundle")
-
-    parameters: list[ParameterSpec] = []
-    if raw_parameters is not None and raw_parameters != "" and raw_parameters != []:
-        if not isinstance(raw_parameters, list):
-            errors.append("'parameters' must be a list of field declarations")
-        elif len(raw_parameters) > MAX_PARAMS_PER_TOOL:
-            errors.append(f"'parameters' is over {MAX_PARAMS_PER_TOOL} fields")
-        else:
-            seen: set[str] = set()
-            for raw_parameter in raw_parameters:
-                spec, parameter_errors = validate_parameter(raw_parameter, seen)
-                errors.extend(parameter_errors)
-                if spec is not None:
-                    seen.add(spec.name)
-                    parameters.append(spec)
-    # A field both pinned and offered would mean the model's value is silently
-    # thrown away, so it is a mistake rather than a precedence rule.
-    if isinstance(data, Mapping):
-        for spec in parameters:
-            if spec.name in data:
-                errors.append(
-                    f"'{spec.name}' is both a parameter and pinned in 'data' — "
-                    "choose one"
-                )
-
-    if errors:
-        return None, errors
-    return (
-        ToolSpec(
-            slug=slug,
-            name=name,
-            description=description,
-            action=action,
-            data=dict(data) if data else {},
-            parameters=parameters,
-            read_only=bool(read_only),
-        ),
-        [],
-    )
+    ids: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        named = str(item.get("action") if isinstance(item, Mapping) else item or "")
+        if is_action(named.strip()):
+            ids.append(named.strip())
+    return ids
 
 
-def validate_tools(raw: Any, taken: set[str]) -> tuple[list[ToolSpec], list[str]]:
-    """The declared capabilities of one skill. Absent is valid and yields none.
+def validate_actions(
+    raw: Any, owners: Mapping[str, str] | None = None
+) -> tuple[list[str], dict[str, str]]:
+    """The actions a skill grants, and any that were refused.
 
-    Stored as a list of mappings; a bundle's tool set is small by design, so the
-    cap is on the count as well as on each field.
+    Only the shape is decided here: an id must read ``domain.action``, a skill
+    must stay within the limit, and an action another skill already grants is
+    refused by name — the assistant would be offered the same tool twice and the
+    second grant says nothing new. Whether the action exists at all is decided by
+    the config flow, which has the action registry.
+
+    A value from the capability editor arrives as a sequence of script actions: an
+    action plus whatever fields someone filled in while picking it. Those fields
+    are dropped, because the model supplies them from what the action itself
+    documents; a field that must never vary belongs in a script instead.
     """
-    if raw is None or raw == "" or raw == []:
-        return [], []
+    if raw is None:
+        return [], {}
     if not isinstance(raw, list):
-        return [], ["'tools' must be a list of tools, each with name, description and action"]
-    if len(raw) > MAX_TOOLS_PER_SKILL:
-        return [], [f"'tools' has more than {MAX_TOOLS_PER_SKILL} entries"]
+        raw = [raw]
 
-    specs: list[ToolSpec] = []
-    errors: list[str] = []
-    for item in raw:
-        spec, tool_errors = validate_tool(item, taken)
-        errors.extend(tool_errors)
-        if spec is not None:
-            taken.add(spec.slug)
-            specs.append(spec)
-    return specs, errors
-
-
-def tool_slugs_of_row(raw: Any) -> list[str]:
-    """The tool slugs a stored row declares, however invalid the rest of it is.
-
-    The form needs these to refuse a second declaration of the same name; a
-    half-written tool still occupies its name, so a broken row must not make
-    that name look free.
-    """
-    if not isinstance(raw, list):
-        return []
-    slugs: list[str] = []
+    ids: list[str] = []
+    refused: dict[str, str] = {}
+    already = dict(owners or {})
     for item in raw:
         if isinstance(item, Mapping):
-            name = str(item.get(CONF_TOOL_NAME) or "").strip()
-            if name:
-                slugs.append(slug_for(name))
-    return slugs
+            named = str(item.get("action") or "")
+        elif isinstance(item, str):
+            named = item
+        else:
+            refused[f"{item!r}"] = "not an action"
+            continue
+        named = named.strip()
+        if not is_action(named):
+            refused[named or f"{item!r}"] = "not a 'domain.action' id"
+        elif named in ids:
+            continue  # the same action picked twice grants one tool
+        elif named in already:
+            refused[named] = f"already granted by '{already[named]}'"
+        elif len(ids) >= MAX_ACTIONS_PER_SKILL:
+            refused[named] = f"a skill grants at most {MAX_ACTIONS_PER_SKILL} actions"
+        else:
+            ids.append(named)
+            already[named] = ""  # claimed by this skill
+    return ids, refused
 
 
 def validate_skill(
     raw: Any,
     taken: set[str] | frozenset[str] = frozenset(),
-    taken_tools: set[str] | frozenset[str] = frozenset(),
+    owners: Mapping[str, str] | None = None,
 ) -> tuple[Skill | None, list[str]]:
     """Return the skill, or the errors naming the field that failed.
 
     `taken` is the set of slugs already used in this entry: two skills with the
     same slug would leave the assistant unable to choose between them.
-    `taken_tools` is the same for capability names, which are shared across the
-    whole bundle rather than per skill.
+    `owners` is which skill grants each action, shared across the whole bundle
+    rather than per skill.
     """
     if not isinstance(raw, Mapping):
         return None, ["the skill is not a mapping"]
@@ -401,14 +231,14 @@ def validate_skill(
     elif slug and slug in taken:
         errors.append(f"'{slug}' is already a skill here")
 
-    tools, tool_errors = validate_tools(raw.get(CONF_TOOLS), set(taken_tools))
-    errors.extend(tool_errors)
+    actions, refused = validate_actions(raw.get(CONF_ACTIONS), owners)
+    errors.extend([f"'{action}' is {why}" for action, why in refused.items()])
 
     if errors:
         return None, errors
     return (
         Skill(
-            slug=slug, name=name, description=description, body=body, tools=tools
+            slug=slug, name=name, description=description, body=body, actions=actions
         ),
         [],
     )
@@ -447,7 +277,7 @@ def skill_record(subentry: Any) -> dict[str, Any]:
         CONF_DESCRIPTION: data.get(CONF_DESCRIPTION),
         CONF_BODY: data.get(CONF_BODY),
         CONF_SLUG: data.get(CONF_SLUG),
-        CONF_TOOLS: data.get(CONF_TOOLS),
+        CONF_ACTIONS: data.get(CONF_ACTIONS),
     }
 
 
@@ -469,17 +299,17 @@ def skill_ids(subentries: Any) -> list[str]:
     ]
 
 
-def tool_owners(records: list[dict[str, Any]]) -> dict[str, str]:
-    """Which skill declares each tool slug in a bundle, including broken rows.
+def action_owners(records: list[dict[str, Any]]) -> dict[str, str]:
+    """Which skill grants each action in a bundle, including broken rows.
 
-    A name is occupied once it is written, so the form can say "already declared
-    by 'Weather today'" instead of only "already taken". Where two rows claim the
-    same name, the first one owns it — the second is the one being refused.
+    An action is occupied once it is written, so the form can say "already granted
+    by 'Weather'" instead of only "already taken". Where two rows claim the same
+    action, the first one owns it — the second is the one being refused.
     """
     owners: dict[str, str] = {}
     for record in records:
-        for slug in tool_slugs_of_row(record.get(CONF_TOOLS)):
-            owners.setdefault(slug, str(record.get(CONF_NAME) or "<unnamed>"))
+        for action in action_ids_of_row(record.get(CONF_ACTIONS)):
+            owners.setdefault(action, str(record.get(CONF_NAME) or "<unnamed>"))
     return owners
 
 
@@ -502,7 +332,11 @@ def plan_migration(entry: Any) -> MigrationPlan:
             slug = stored_slug(skill_record(sub))
             if slug:
                 taken.add(slug)
-            if CONF_SET in _data_of(sub) or CONF_NAME in _data_of(sub):
+            if (
+                CONF_SET in _data_of(sub)
+                or CONF_NAME in _data_of(sub)
+                or CONF_TOOLS_LEGACY in _data_of(sub)
+            ):
                 plan.strip.append(sub.subentry_id)
 
     for sub in subentries:
@@ -552,15 +386,16 @@ def parse_bundle(title: str, records: list[dict[str, Any]]) -> tuple[SkillBundle
     skills: list[Skill] = []
     errors: list[str] = []
     taken: set[str] = set()
-    taken_tools: set[str] = set()
+    owners: dict[str, str] = {}
 
     for raw in records:
-        skill, skill_errors = validate_skill(raw, taken, taken_tools)
+        skill, skill_errors = validate_skill(raw, taken, owners)
         for err in skill_errors:
             errors.append(f"Skill {_label(raw)}: {err}")
         if skill is not None:
             taken.add(skill.slug)
-            taken_tools.update(tool.slug for tool in skill.tools)
+            for action in skill.actions:
+                owners[action] = skill.name
             skills.append(skill)
 
     return SkillBundle(title=title, skills=skills), errors
@@ -577,24 +412,35 @@ _EMPTY = (
     "integration page."
 )
 
-# Only when some skill declares one: a tool is offered to the model by name and
-# description on its own, so the index just says where to learn when to use it.
+# Only when some skill grants an action. A granted action is offered to the model
+# by name and description on its own, so the index only says where to learn when
+# to use it — and the name the procedure should use is the action's own, written
+# with a double underscore (`weather.get_forecasts` is offered as
+# `weather__get_forecasts`).
 _CAPABILITY_NOTE = (
-    "Some skills declare tools. Those tools are available to you; the skill's "
-    "procedure says when to call them."
+    "This bundle also grants actions you may call directly, by the names listed "
+    "here (the action's own name with '.' replaced by '__'); a skill's procedure "
+    "says when to call them:\n{grants}"
 )
 
 
-def all_tools(bundle: SkillBundle) -> list[ToolSpec]:
-    """Every capability the bundle declares, in skill order.
+def tool_name(action_id: str) -> str:
+    """The tool name a granted action is offered under.
 
-    Names are unique by construction: parsing refuses a duplicate within a skill
-    and across the bundle, so the list is safe to hand to one API instance.
+    Core's own convention (`{domain}__{name}`, as `homeassistant__call_action`
+    names things), so a procedure that says `weather.get_forecasts` and the tool
+    list agree without anyone translating between the two.
     """
-    tools: list[ToolSpec] = []
-    for skill in bundle.skills:
-        tools.extend(skill.tools)
-    return tools
+    return action_id.replace(".", "__")
+
+
+def all_actions(bundle: SkillBundle) -> list[str]:
+    """Every action the bundle grants, in skill order, each once.
+
+    Unique by construction: parsing refuses an action another skill already
+    grants, so the list is safe to hand to one API instance.
+    """
+    return list(dict.fromkeys(a for skill in bundle.skills for a in skill.actions))
 
 
 def index_text(bundle: SkillBundle) -> str:
@@ -608,8 +454,9 @@ def index_text(bundle: SkillBundle) -> str:
 
     lines = [_INDEX_HEADER.format(title=bundle.title)]
     lines.append(_ROUTING)
-    if any(skill.tools for skill in bundle.skills):
-        lines.append(_CAPABILITY_NOTE)
+    if any(skill.actions for skill in bundle.skills):
+        grants = "\n".join(f"  - {tool_name(a)}" for a in all_actions(bundle))
+        lines.append(_CAPABILITY_NOTE.format(grants=grants))
     lines.extend(f"- {skill.slug}: {skill.description}" for skill in bundle.skills)
     return "\n".join(lines)
 

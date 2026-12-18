@@ -1,185 +1,256 @@
-"""Skill-declared capabilities, as real tools on the bundle's API.
+"""Capabilities a skill grants, taken from what Home Assistant already documents.
 
-A skill's procedure names what to use; a declared tool is the one case where we
-hand the assistant something to call. The author writes a Home Assistant action,
-the fields they pin, and the fields the assistant may supply — and the tool's
-schema is built from that, the same way core's own tools declare theirs
-(`components/config/llm.py`: a schema of required and optional keys, each with a
-description and a validator, coerced by calling the schema inside the call).
+A skill stores the actions it grants and nothing else. Each action becomes a tool
+from the action's own entry in Home Assistant's service-description cache — the
+same source core's action tools read (`helpers/llm.py::ActionTool`): the fields
+are the action's fields, validated by the selectors the action declares. What the
+action acts on is passed as a `target`, which core resolves the way a script's
+target is resolved (an area or a device becomes its entities).
 
-The scope is the whole point. Enabling the core "Home Assistant" API would give
-an assistant every action in the registry (and fail the turn outright for a
-non-admin caller, since that API requires admin). A skill grants itself exactly
-the actions it names, and nothing else gains them.
+So nothing here is authored. Two things the cache does not hand over are handled
+where they are needed, and both are stated rather than hidden:
 
-One action per tool. A capability that needs several steps is a script: Home
-Assistant exposes exposed scripts as tools by itself (`components/script/llm.py`),
-with the UI's code assistance and validation behind them, so a second mechanism
-here would only be worse.
+- **Description.** Only a minority of the live registry's actions carry prose in
+  the cache — `services.yaml` stopped being written for most integrations, and the
+  human text the automation editor shows comes from the frontend's own
+  translations. A tool the model cannot read cannot be chosen, so an action with
+  no description gets one assembled from its own schema: its name, its fields, the
+  values a select field offers, and whether it returns an answer.
+- **Target.** The registry keeps `target` beside `fields`, and core's
+  `_get_cached_action_parameters` reads only `fields` — so an action tool built
+  the plain way could not name what it acts on. Adding it is the one piece here
+  that assembles rather than inherits. The registry's entity filters are reused
+  minus `supported_features`: the registry writes feature integers, the selector
+  wants a different shape, and the action refuses an unsupported entity itself.
 
-A parameter costs prompt tokens on every turn the bundle is enabled for, so the
-author declares few of them and each description stays short. Where the action
-offers a closed set of values, `enum` says so: the model is told the options
-instead of guessing and being refused.
+One action per grant. A capability that needs several steps together, or a field
+that must never vary, is a script: Home Assistant exposes exposed scripts as tools
+on the Assist API by itself (`components/script/llm.py`), with its own code
+editor, `fields:` for parameters, and `return:` for the answer.
 
-Equality is defined over the whole declaration, so when two bundles declare the
-same capability `MergedAPI` collapses them into one tool instead of shipping two
-namespaced copies (`helpers/llm.py:570`). A different parameter list is a
-different tool, because it answers a different question.
+Equality is the action id, so two bundles granting the same action collapse into
+one tool instead of two namespaced copies (`helpers/llm.py:570`).
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any, override
 
 import probatio
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import llm
+from homeassistant.helpers import selector, service
+from homeassistant.helpers.llm import ActionTool, LLMContext, ToolInput, ToolResult
 
-from .const import DOMAIN, TOOL_NAME_PREFIX
-from .model import ParameterSpec, ToolSpec
+from .const import DOMAIN
 
-_LOGGER = logging.getLogger(__name__)
-
-# Core's own shape for "a non-empty string, trimmed of what the model padded".
-_TEXT = probatio.All(str, probatio.Strip, probatio.NonEmpty())
+# The keys a target selector accepts in an entity filter. `supported_features` is
+# deliberately absent — see the module docstring.
+_TARGET_FILTER_KEYS = ("domain", "integration", "device_class")
 
 
-def parameter_schema(specs: list[ParameterSpec]) -> probatio.Schema:
-    """The schema a list of parameter declarations becomes.
+def _target_config(described: dict[str, Any] | None) -> dict[str, Any]:
+    """The action's own target limits, in the shape a target selector takes."""
+    target = (described or {}).get("target") or {}
+    filters: list[dict[str, Any]] = []
+    for entry in target.get("entity") or []:
+        if not isinstance(entry, dict):
+            continue
+        kept = {key: entry[key] for key in _TARGET_FILTER_KEYS if entry.get(key)}
+        if kept:
+            filters.append(kept)
+    config: dict[str, Any] = {}
+    if filters:
+        config["entity"] = filters
+    if target.get("device"):
+        config["device"] = target["device"]
+    return config
 
-    Built as one dict of markers: ``probatio.Schema`` is immutable, so the
-    entries are collected first and handed over in one call.
+
+def _select_options(config: dict[str, Any]) -> list[Any]:
+    """The values a field offers, when its selector is a closed list."""
+    sel = config.get("selector") or {}
+    inner = sel.get("select")
+    if isinstance(inner, dict):
+        return list(inner.get("options") or [])
+    return []
+
+
+def _field_text(field: str, config: dict[str, Any]) -> str:
+    """What the model reads about a field: the action's own text if it has any,
+    otherwise the values it offers, otherwise its name."""
+    text = config.get("description") or config.get("name")
+    if text:
+        return str(text)
+    options = _select_options(config)
+    if options:
+        return f"one of {', '.join(str(o) for o in options)}"
+    selector_kind = next(iter(config.get("selector") or {}), "")
+    if selector_kind == "boolean":
+        return "true or false"
+    return field
+
+
+def _parameters(described: dict[str, Any] | None) -> probatio.Schema:
+    """The action's fields, with the selectors it declares, plus its target.
+
+    Built as one dict of markers — `probatio.Schema` is immutable — following core's
+    `_get_cached_action_parameters`, which puts real selectors in a tool's
+    parameters. This is the one place we add to what core gives: `target` lives
+    beside `fields` in the registry and core's reader skips it.
     """
-    entries: dict[Any, Any] = {}
-    for spec in specs:
-        marker = (
-            probatio.Required(spec.name, description=spec.description)
-            if spec.required
-            else probatio.Optional(spec.name, description=spec.description)
+    schema: dict[probatio.Marker, Any] = {}
+    for field, config in ((described or {}).get("fields") or {}).items():
+        if not isinstance(config, dict):
+            continue
+        text = _field_text(field, config)
+        marker: probatio.Marker
+        if config.get("required"):
+            marker = probatio.Required(field, description=text)
+        else:
+            marker = probatio.Optional(field, description=text)
+        schema[marker] = (
+            selector.selector(config["selector"])
+            if "selector" in config
+            else probatio.Any(str, int, float, bool, list, dict)
         )
-        entries[marker] = (
-            probatio.All(str, probatio.Strip, probatio.In(list(spec.enum)))
-            if spec.enum
-            else _TEXT
-        )
-    return probatio.Schema(entries)
+
+    if (described or {}).get("target") is not None:
+        config = _target_config(described)
+        limits = [
+            f"{key}: {'/'.join(str(v) for v in value) if isinstance(value, list) else value}"
+            for entry in config.get("entity", [])
+            for key, value in entry.items()
+        ]
+        text = "What the action acts on: entity_id, device_id or area_id."
+        if limits:
+            text += f" Limited to {'; '.join(limits)}."
+        schema[probatio.Optional("target", description=text)] = selector.TargetSelector(config)
+    return probatio.Schema(schema)
 
 
-class SkillTool(llm.Tool):
-    """One capability a skill declared: one action, its pinned fields, and the
-    fields the assistant may fill in."""
+def _description(action_id: str, described: dict[str, Any] | None) -> str:
+    """A description assembled from the action's own schema, for the actions that
+    document nothing.
 
-    def __init__(self, spec: ToolSpec) -> None:
-        self.spec = spec
-        self.name = f"{TOOL_NAME_PREFIX}{spec.slug}"
-        self.title = spec.name
-        self.description = spec.description
-        self.parameters = parameter_schema(spec.parameters)
-        self.annotations = llm.ToolAnnotations(
-            read_only=spec.read_only,
-            destructive=not spec.read_only,
-            idempotent=spec.read_only,
-            open_world=False,
-        )
+    Mechanical on purpose: it states what the tool does and what it needs, and
+    leaves *when* to use it to the skill's procedure — which is the half only a
+    human can write.
+    """
+    parts = [f"Call {action_id}."]
+    named: list[str] = []
+    for field, config in ((described or {}).get("fields") or {}).items():
+        if not isinstance(config, dict):
+            continue
+        options = _select_options(config)
+        hint = f" (one of {', '.join(str(o) for o in options)})" if options else ""
+        named.append(f"{field}{hint}" if config.get("required") else f"{field}{hint} (optional)")
+    if named:
+        parts.append("Fields: " + ", ".join(named) + ".")
+    if (described or {}).get("target") is not None:
+        parts.append("Pass what it acts on in 'target'.")
+    if (described or {}).get("response") is not None:
+        parts.append("The action's answer is returned in the result.")
+    return " ".join(parts)
+
+
+class ActionGrantTool(ActionTool):
+    """One action, offered as a tool with the parameters that action declares."""
+
+    def __init__(
+        self, hass: HomeAssistant, action_id: str, described: dict[str, Any] | None
+    ) -> None:
+        domain, _, name = action_id.partition(".")
+        super().__init__(hass, domain, name)
+        # The tool belongs to this integration even though it performs another
+        # integration's action; core files a repair issue for an API whose tools
+        # do not name their own integration (`components/llm/__init__.py:116`).
         self.integration = DOMAIN
-
-    def __eq__(self, other: Any) -> bool:
-        """Two identical declarations are the same tool.
-
-        Core dedupes merged tools by equality; without this, two bundles that
-        declare the same action with the same fields would each reach the model.
-        The parameters and description are part of it because a tool that takes
-        different arguments is not the same tool.
-        """
-        if not isinstance(other, SkillTool):
-            return NotImplemented
-        return (
-            self.spec.action == other.spec.action
-            and self.spec.data == other.spec.data
-            and self.spec.description == other.spec.description
-            and [
-                (p.name, p.description, p.required, tuple(p.enum))
-                for p in self.spec.parameters
-            ]
-            == [
-                (p.name, p.description, p.required, tuple(p.enum))
-                for p in other.spec.parameters
-            ]
-        )
-
-    def __hash__(self) -> int:
-        return hash(
-            (
-                self.spec.action,
-                tuple(sorted(self.spec.data.items())),
-                self.spec.description,
-                tuple(
-                    (p.name, p.description, p.required, tuple(p.enum))
-                    for p in self.spec.parameters
-                ),
-            )
-        )
+        self._action_id = action_id
+        self.title = name.replace("_", " ").title()
+        self.parameters = _parameters(described)
+        if not self.description:
+            self.description = _description(action_id, described)
 
     @override
     async def async_call(
-        self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
-    ) -> llm.ToolResult:
-        domain, _, action = self.spec.action.partition(".")
-
-        # Checked again here: an action can be gone by the time the assistant
-        # decides to call it, and a stale row should say so rather than raise.
-        if not hass.services.has_service(domain, action):
-            return llm.ToolResult(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Call the action the way a script step would."""
+        domain, _, name = self._action_id.partition(".")
+        # First whether the action exists: a row can outlive the integration that
+        # provided it, and that is the fact the assistant needs whatever
+        # arguments it guessed. Core checks after its template renders, which
+        # awaits; nothing here awaits before this point.
+        if not hass.services.has_service(domain, name):
+            return ToolResult(
                 error=True,
                 data={
-                    "message": (
-                        f"The action '{self.spec.action}' this tool was written for "
-                        "no longer exists. A human needs to correct the skill."
-                    )
+                    "message": f"The action '{self._action_id}' no longer exists. "
+                    "A human needs to correct the skill."
                 },
             )
 
-        data = dict(self.spec.data)
-        if self.spec.parameters:
-            # Calling the schema coerces and refuses in one step, as core's tools
-            # do. A refusal is the model's mistake to correct, so it comes back as
-            # a tool error naming the field rather than an exception mid-turn.
-            try:
-                data.update(self.parameters(tool_input.tool_args or {}))
-            except probatio.Invalid as err:
-                return llm.ToolResult(
-                    error=True,
-                    data={"message": f"The arguments for '{self.name}' are wrong: {err}"},
-                )
-
-        return_response = (
-            hass.services.supports_response(domain, action) is not SupportsResponse.NONE
-        )
+        # A refusal is the model's mistake to correct, so it comes back as a tool
+        # error naming the field rather than an exception in the middle of a turn.
         try:
-            response = await hass.services.async_call(
+            args = self.parameters(tool_input.tool_args or {})
+        except probatio.Invalid as err:
+            return ToolResult(
+                error=True,
+                data={"message": f"'{self._action_id}' was called with: {err}"},
+            )
+
+        # Core's own rule (`CallActionTool`): ask for a response only where the
+        # action can give one.
+        return_response = (
+            hass.services.supports_response(domain, name) is not SupportsResponse.NONE
+        )
+        target = args.pop("target", None)
+        try:
+            result = await hass.services.async_call(
                 domain,
-                action,
-                data,
+                name,
+                args,
+                target=target,
                 blocking=True,
                 context=llm_context.context,
                 return_response=return_response,
             )
-        except HomeAssistantError as err:
-            # The action's own failure is the model's to report and the human's
-            # to fix; the message names the action so neither guesses.
-            return llm.ToolResult(
-                error=True,
-                data={"message": f"'{self.spec.action}' failed: {err}"},
+        except (HomeAssistantError, probatio.Invalid) as err:
+            # The action's failure is the model's to report and the human's to
+            # fix; the message names the action so neither guesses.
+            return ToolResult(
+                error=True, data={"message": f"'{self._action_id}' failed: {err}"}
             )
-
         if return_response:
-            return llm.ToolResult(data={"response": response})
-        return llm.ToolResult(data={"success": True})
+            # The key core's own `call_action` uses, so a model that has called
+            # an action before sees the same shape here.
+            return ToolResult(data={"response": result})
+        return ToolResult(data={"success": True})
+
+    @override
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, ActionGrantTool) and other._action_id == self._action_id
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._action_id)
 
 
-def skill_tools(specs: list[ToolSpec]) -> list[llm.Tool]:
-    """Tool objects for a bundle's declarations, in declaration order."""
-    return [SkillTool(spec) for spec in specs]
+def grant_tools(hass: HomeAssistant, action_ids: Any) -> list[ActionGrantTool]:
+    """Tools for the actions a bundle grants, built from the live registry.
+
+    Built per API instance, so an edited skill changes what the assistant is
+    offered on its next prompt with no re-registration. An action that is gone —
+    an integration unloaded, a typo left in an old row — is skipped here, and
+    `async_call` says so plainly if the model still reaches for it.
+    """
+    tools: list[ActionGrantTool] = []
+    for action_id in dict.fromkeys(str(a) for a in action_ids or []):
+        domain, _, name = action_id.partition(".")
+        described = service.async_get_cached_service_description(hass, domain, name)
+        if described is None and not hass.services.has_service(domain, name):
+            continue
+        tools.append(ActionGrantTool(hass, action_id, described))
+    return tools

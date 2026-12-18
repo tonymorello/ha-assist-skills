@@ -1,65 +1,106 @@
-"""Declared capabilities: the one path in this integration that runs something.
+"""A granted action becomes a tool from what Home Assistant already documents.
 
-Against a real Home Assistant, because a tool is a service call: what matters is
-that the action is reached with the fields the author wrote, that a response is
-asked for only when the action can return one, and that a stale or failing
-action says so instead of raising into a conversation.
+Against a real Home Assistant, because a tool is a service call: the registry's
+own cached description is set the way an integration sets it
+(`async_set_service_schema`), and what matters is that the action is reached with
+the fields and target the model chose, that a response is asked for only where the
+action can return one, and that a stale or failing action says so instead of
+raising into a conversation.
 
-Each check registers its own action inside the same Home Assistant instance it
-calls through — a service registered in one instance would not exist in the next.
+Each check registers its own action inside the same instance it calls through —
+a service registered in one instance would not exist in the next.
 """
 
 from __future__ import annotations
 
 import pytest
-from conftest import declared_tool, parameter, with_hass
+from conftest import with_hass
 
 from probatio import to_openapi
 from homeassistant.core import SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import llm
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import llm, service
 
-from ha_assist_skills.const import TOOL_NAME_PREFIX
-from ha_assist_skills.model import slug_for, validate_tools
-from ha_assist_skills.tools import SkillTool, skill_tools
-
-FORECAST = declared_tool(
-    name="Forecast today",
-    action="weather.get_forecasts",
-    data={"type": "twice_daily", "entity_id": "weather.khky"},
+from ha_assist_skills.model import Skill, SkillBundle, all_actions, index_text, tool_name
+from ha_assist_skills.tools import (
+    ActionGrantTool,
+    _description,
+    _parameters,
+    _target_config,
+    grant_tools,
 )
 
+# The shape of weather.get_forecasts as the registry holds it: a required select
+# field, a target limited to weather entities, and a response — and no description,
+# which is the common case rather than the exception.
+FORECASTS = {
+    "fields": {
+        "type": {
+            "description": "",
+            "required": True,
+            "selector": {"select": {"options": ["daily", "hourly", "twice_daily"]}},
+        }
+    },
+    "target": {"entity": [{"domain": ["weather"]}]},
+    "response": {"optional": False},
+}
 
-def spec_of(entry: dict):
-    """The validated declaration, as it would be after a saved row was read."""
-    specs, errors = validate_tools([entry], set())
-    assert not errors
-    return specs[0]
+# Some descriptions carry feature integers beside the domain. Core rejects those in
+# a service description, so they are dropped rather than reaching a selector that
+# would refuse the whole tool.
+WITH_FEATURES = {
+    **FORECASTS,
+    "target": {"entity": [{"domain": ["weather"], "supported_features": [1, 2, 4]}]},
+}
+
+# The provider renders parameters with core's own serializer (the one it is given
+# by the API instance), so the tests use that too.
+def wire(schema):
+    from homeassistant.helpers.llm import selector_serializer
+
+    return to_openapi(schema, custom_serializer=selector_serializer)
+
+DOCUMENTED = {**FORECASTS, "description": "Get forecasts from a weather service."}
 
 
-def tool_entry(entry: dict = FORECAST) -> SkillTool:
-    return SkillTool(spec_of(entry))
+def register(hass, domain="weather", name="get_forecasts", schema=None, supports=None, handler=None):
+    """An action that exists, with the description its integration would write."""
+    async def default(call):
+        return {"forecast": [{"condition": "sunny"}]}
+
+    hass.services.async_register(
+        domain,
+        name,
+        handler or default,
+        supports_response=supports if supports is not None else SupportsResponse.OPTIONAL,
+    )
+    if schema is not None:
+        service.async_set_service_schema(hass, domain, name, schema)
 
 
-async def call_on(hass, tool: SkillTool, args: dict | None = None) -> llm.ToolResult:
-    return await tool.async_call(
-        hass,
-        llm.ToolInput(tool_name=tool.name, tool_args=args or {}),
-        llm.LLMContext(
-            platform="local_openai_compatible",
-            context=None,
-            language=None,
-            assistant="local_openai_compatible",
-            device_id=None,
-        ),
+def context():
+    return llm.LLMContext(
+        platform="local_openai_compatible",
+        context=None,
+        language=None,
+        assistant="local_openai_compatible",
+        device_id=None,
     )
 
 
-def call(tool: SkillTool) -> llm.ToolResult:
-    """Call against a fresh instance with nothing registered."""
+async def call_on(hass, tool, args):
+    return await tool.async_call(
+        hass, llm.ToolInput(tool_name=tool.name, tool_args=args), context()
+    )
+
+
+def granted(schema=FORECASTS, args=None, supports=None, handler=None):
+    """Register an action, grant it, and call it — one instance for all three."""
 
     async def run(hass):
-        return await call_on(hass, tool)
+        register(hass, schema=schema, supports=supports, handler=handler)
+        tools = grant_tools(hass, ["weather.get_forecasts"])
+        return tools[0], await call_on(hass, tools[0], args or {})
 
     return with_hass(run)
 
@@ -67,212 +108,137 @@ def call(tool: SkillTool) -> llm.ToolResult:
 # --- what the assistant is offered -------------------------------------------
 
 
-def test_the_name_says_where_the_tool_came_from():
-    """Core only namespaces a tool when two APIs collide, so a tool shipped
-    without a prefix would go out bare and could shadow another integration's."""
-    assert tool_entry().name == f"{TOOL_NAME_PREFIX}forecast-today"
-    assert tool_entry().title == "Forecast today"
+def test_the_grant_is_offered_under_the_actions_own_name():
+    """The name a procedure would already use for that action, so the skill's
+    text and the tool list agree without anyone translating between them."""
+
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        tools = grant_tools(hass, ["weather.get_forecasts"])
+        assert tools[0].name == "weather__get_forecasts"
+        assert tools[0].title == "Get Forecasts"
+        return True
+
+    assert with_hass(run)
 
 
-def test_a_query_is_offered_as_a_query():
-    """Core defaults an undeclared tool to writing and destructive; the author's
-    `read_only` is what overrules that, because we cannot infer it."""
-    tool = tool_entry()
-    assert tool.annotations.read_only is True
-    assert tool.annotations.destructive is False
+def test_the_tool_is_attributed_to_this_integration():
+    """It performs another integration's action, but this integration shipped it:
+    core files a repair issue for an API whose tools name nothing."""
 
-    writes = tool_entry(declared_tool(name="Turn on", action="light.turn_on", read_only=False))
-    assert writes.annotations.read_only is False
-    assert writes.annotations.destructive is True
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        assert grant_tools(hass, ["weather.get_forecasts"])[0].integration == "ha_assist_skills"
+        return True
 
-
-def test_no_arguments_are_offered():
-    """The fields were written by the author; the model only decides when."""
-    assert dict(tool_entry().parameters.schema) == {}
+    assert with_hass(run)
 
 
-def test_the_description_is_what_the_model_reads():
-    assert tool_entry().description == "Today's day and night outlook."
+def test_the_parameters_are_the_actions_own_fields_and_its_target():
+    """`target` is what core's parameter reader leaves out — without it the model
+    has no way to say which entity the action reads."""
+    spec = wire(_parameters(FORECASTS))
+    assert sorted(spec["properties"]) == ["target", "type"]
+    assert spec["required"] == ["type"]
+    assert spec["properties"]["type"]["enum"] == ["daily", "hourly", "twice_daily"]
 
 
-def test_the_integration_is_attributed_to_us():
-    assert tool_entry().integration == "ha_assist_skills"
+def test_a_field_the_action_describes_keeps_its_own_text():
+    described = {
+        "fields": {"entity": {"description": "the entity to read", "required": True}},
+        "target": {},
+    }
+    spec = wire(_parameters(described))
+    assert spec["properties"]["entity"]["description"] == "the entity to read"
+
+
+def test_a_field_with_no_text_is_described_by_the_values_it_offers():
+    described = {"fields": {"type": {"required": True, "selector": {"select": {"options": ["a", "b"]}}}}}
+    spec = wire(_parameters(described))
+    assert spec["properties"]["type"]["description"] == "one of a, b"
+
+
+def test_the_target_keeps_the_domain_the_action_limits_itself_to():
+    assert _target_config(WITH_FEATURES) == {"entity": [{"domain": ["weather"]}]}
+
+
+def test_the_target_is_offered_as_a_target_with_its_description():
+    spec = wire(_parameters(FORECASTS))
+    text = spec["properties"]["target"]["description"]
+    assert "entity_id" in text and "weather" in text
+
+
+def test_an_action_that_documents_itself_is_offered_with_that_text():
+    async def run(hass):
+        register(hass, schema=DOCUMENTED)
+        assert grant_tools(hass, ["weather.get_forecasts"])[0].description == (
+            "Get forecasts from a weather service."
+        )
+        return True
+
+    assert with_hass(run)
+
+
+def test_an_action_that_documents_nothing_is_described_from_its_schema():
+    """A tool the model cannot read cannot be chosen, and most actions carry no
+    description server-side — so this is the normal path, not a fallback."""
+    text = _description("weather.get_forecasts", FORECASTS)
+    assert "weather.get_forecasts" in text
+    assert "one of daily, hourly, twice_daily" in text
+    assert "'target'" in text
+    assert "returned in the result" in text
+
+
+def test_optional_fields_are_named_as_optional():
+    described = {
+        "fields": {
+            "brightness": {"required": False, "selector": {"number": {}}},
+            "effect": {"required": True, "selector": {"select": {"options": ["x", "y"]}}},
+        }
+    }
+    text = _description("light.turn_on", described)
+    assert "brightness (optional)" in text
+    assert "effect (one of x, y)" in text
+
+
+def test_an_action_with_nothing_in_the_registry_is_still_described():
+    assert _description("climate.set_temperature", None).startswith("Call climate.set_temperature.")
 
 
 # --- calling it --------------------------------------------------------------
 
 
-def test_the_action_is_reached_with_the_authored_fields():
+def test_the_action_is_reached_with_the_fields_and_target_the_model_chose():
     seen: list[dict] = []
 
     async def handler(service_call):
         seen.append(dict(service_call.data))
         return {"forecast": [{"condition": "sunny"}]}
 
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool_entry())
-
-    result = with_hass(run)
-    assert seen == [{"type": "twice_daily", "entity_id": "weather.khky"}]
+    tool, result = granted(
+        schema=FORECASTS,
+        args={"type": "twice_daily", "target": {"entity_id": "weather.khky"}},
+        handler=handler,
+    )
+    assert seen == [{"type": "twice_daily", "entity_id": ["weather.khky"]}]
+    assert not result.error
     assert result.data == {"response": {"forecast": [{"condition": "sunny"}]}}
-    assert not result.error
-
-
-def test_an_action_without_a_response_is_called_without_asking_for_one():
-    """Asking a write-only action for a response is our error, so the registry
-    is consulted rather than guessed at."""
-    calls: list[dict] = []
-
-    async def handler(service_call):
-        calls.append({"data": dict(service_call.data), "return_response": service_call.return_response})
-        return None
-
-    turning_on = tool_entry(
-        declared_tool(
-            name="Turn on the porch light",
-            action="light.turn_on",
-            data={"entity_id": "light.porch"},
-            read_only=False,
-        )
-    )
-
-    async def run(hass):
-        hass.services.async_register("light", "turn_on", handler)
-        return await call_on(hass, turning_on)
-
-    result = with_hass(run)
-    assert calls == [{"data": {"entity_id": "light.porch"}, "return_response": False}]
-    assert result.data == {"success": True}
-    assert not result.error
-
-
-def test_an_action_that_is_gone_says_so():
-    """A row can outlive the integration that provided its action; the assistant
-    gets a sentence, not a traceback."""
-    result = call(tool_entry())
-    assert result.error is True
-    assert "weather.get_forecasts" in result.data["message"]
-
-
-def test_a_failing_action_reports_its_own_message():
-    async def handler(service_call):
-        raise ServiceValidationError("unsupported_forecast_type: daily")
-
-    daily = tool_entry(
-        declared_tool(name="Daily", action="weather.get_forecasts", data={"type": "daily"})
-    )
-
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, daily)
-
-    result = with_hass(run)
-    assert result.error is True
-    assert "unsupported_forecast_type" in result.data["message"]
-    assert "weather.get_forecasts" in result.data["message"]
-
-
-# --- a tool the assistant fills in -------------------------------------------
-
-WITH_ARGS = declared_tool(
-    name="Forecast",
-    action="weather.get_forecasts",
-    data={},
-    parameters=[
-        parameter("entity_id", "The weather entity to read."),
-        parameter("type", "How fine-grained the forecast should be.", enum=["hourly", "twice_daily"]),
-    ],
-)
-
-
-def test_the_parameters_reach_the_model_as_a_schema():
-    """What ha-local-openai turns into the function's `parameters` object."""
-    schema = to_openapi(tool_entry(WITH_ARGS).parameters)
-    assert sorted(schema["properties"]) == ["entity_id", "type"]
-    assert schema["required"] == ["entity_id", "type"]
-    assert schema["properties"]["type"]["enum"] == ["hourly", "twice_daily"]
-    assert schema["properties"]["entity_id"]["description"] == "The weather entity to read."
-    assert schema["additionalProperties"] is False
-
-
-def test_only_the_declared_parameters_are_offered():
-    """A pinned field stays the author's; the model is not invited to override it."""
-    pinned = declared_tool(
-        name="Forecast",
-        action="weather.get_forecasts",
-        data={"type": "twice_daily"},
-        parameters=[parameter("entity_id", "The weather entity to read.")],
-    )
-    schema = to_openapi(tool_entry(pinned).parameters)
-    assert list(schema["properties"]) == ["entity_id"]
-    assert schema["required"] == ["entity_id"]
-
-
-def test_the_assistants_fields_are_added_to_the_authored_ones():
-    seen: list[dict] = []
-
-    async def handler(service_call):
-        seen.append(dict(service_call.data))
-        return {"forecast": []}
-
-    tool = tool_entry(
-        declared_tool(
-            name="Forecast",
-            action="weather.get_forecasts",
-            data={"type": "twice_daily"},
-            parameters=[parameter("entity_id", "The weather entity to read.")],
-        )
-    )
-
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool, {"entity_id": "weather.khky"})
-
-    result = with_hass(run)
-    assert seen == [{"type": "twice_daily", "entity_id": "weather.khky"}]
-    assert not result.error
-
-
-def test_the_models_values_are_trimmed_before_the_action_sees_them():
-    seen: list[dict] = []
-
-    async def handler(service_call):
-        seen.append(dict(service_call.data))
-        return {"forecast": []}
-
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool_entry(WITH_ARGS), {"entity_id": "  weather.khky  ", "type": "hourly"})
-
-    with_hass(run)
-    assert seen == [{"entity_id": "weather.khky", "type": "hourly"}]
 
 
 def test_a_value_the_action_does_not_offer_is_refused_before_it_runs():
     """The model guessing `daily` costs it a sentence naming the field, not an
-    exception in the middle of the turn."""
+    exception in the middle of a turn."""
     seen: list[dict] = []
 
     async def handler(service_call):
         seen.append(dict(service_call.data))
-        return {"forecast": []}
+        return {}
 
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool_entry(WITH_ARGS), {"entity_id": "weather.khky", "type": "daily"})
-
-    result = with_hass(run)
+    tool, result = granted(
+        schema=FORECASTS,
+        args={"type": "weekly", "target": {"entity_id": "weather.khky"}},
+        handler=handler,
+    )
     assert seen == []
     assert result.error is True
     assert "type" in result.data["message"]
@@ -283,84 +249,137 @@ def test_a_missing_field_is_refused_before_the_action_runs():
 
     async def handler(service_call):
         seen.append(dict(service_call.data))
-        return {"forecast": []}
+        return {}
 
-    async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool_entry(WITH_ARGS), {"type": "hourly"})
-
-    result = with_hass(run)
+    _, result = granted(schema=FORECASTS, args={"target": {"entity_id": "weather.khky"}}, handler=handler)
     assert seen == []
     assert result.error is True
-    assert "entity_id" in result.data["message"]
+    assert "type" in result.data["message"]
 
 
-def test_a_field_the_tool_never_offered_is_refused():
+def test_an_action_that_cannot_answer_is_called_without_asking_for_one():
+    """Core's own rule: asking a write-only action for a response is an error the
+    registry raises, so it is consulted rather than guessed at."""
+    calls: list[dict] = []
+
     async def handler(service_call):
-        return {"forecast": []}
+        calls.append({"data": dict(service_call.data), "return_response": service_call.return_response})
+
+    _, result = granted(
+        schema={"fields": {}, "target": {"entity": [{"domain": ["light"]}]}} | {},
+        args={"target": {"entity_id": "light.porch"}},
+        supports=SupportsResponse.NONE,
+        handler=handler,
+    )
+    assert calls == [{"data": {"entity_id": ["light.porch"]}, "return_response": False}]
+    assert result.data == {"success": True}
+    assert not result.error
+
+
+def test_an_action_that_only_answers_is_asked_for_one():
+    _, result = granted(
+        schema=FORECASTS,
+        args={"type": "hourly", "target": {"entity_id": "weather.khky"}},
+        supports=SupportsResponse.ONLY,
+    )
+    assert not result.error
+    assert result.data == {"response": {"forecast": [{"condition": "sunny"}]}}
+
+
+def test_an_action_that_is_gone_says_so_and_names_a_human():
+    """A row can outlive the integration that provided its action; the assistant
+    gets a sentence, not a traceback."""
+    async def run(hass):
+        tools = grant_tools(hass, ["weather.get_forecasts"])  # nothing registered
+        assert tools == []
+        tool = ActionGrantTool(hass, "weather.get_forecasts", None)
+        result = await call_on(hass, tool, {"type": "hourly"})
+        assert result.error is True
+        assert "weather.get_forecasts" in result.data["message"]
+        assert "no longer exists" in result.data["message"]
+        return True
+
+    assert with_hass(run)
+
+
+def test_a_failing_action_reports_its_own_message():
+    async def handler(service_call):
+        raise ServiceValidationError("unsupported_forecast_type: daily")
+
+    _, result = granted(
+        schema=FORECASTS,
+        args={"type": "hourly", "target": {"entity_id": "weather.khky"}},
+        handler=handler,
+    )
+    assert result.error is True
+    assert "unsupported_forecast_type" in result.data["message"]
+    assert "weather.get_forecasts" in result.data["message"]
+
+
+def test_any_action_failure_comes_back_as_a_tool_error():
+    async def handler(service_call):
+        raise HomeAssistantError("the service timed out")
+
+    _, result = granted(
+        schema=FORECASTS,
+        args={"type": "hourly", "target": {"entity_id": "weather.khky"}},
+        handler=handler,
+    )
+    assert result.error is True
+    assert "timed out" in result.data["message"]
+
+
+# --- grants as a set ---------------------------------------------------------
+
+
+def test_granting_two_actions_builds_two_tools_in_order():
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        register(hass, domain="light", name="turn_on", schema={"fields": {}})
+        tools = grant_tools(hass, ["light.turn_on", "weather.get_forecasts"])
+        assert [t.name for t in tools] == ["light__turn_on", "weather__get_forecasts"]
+        return True
+
+    assert with_hass(run)
+
+
+def test_granting_skips_an_action_that_does_not_exist():
+    async def run(hass):
+        assert grant_tools(hass, ["weather.gone"]) == []
+        return True
+
+    assert with_hass(run)
+
+
+def test_the_same_action_granted_twice_is_one_tool():
+    """`MergedAPI` dedupes merged tools by equality, so two bundles granting the
+    same action hand the assistant one tool rather than two namespaced copies."""
 
     async def run(hass):
-        hass.services.async_register(
-            "weather", "get_forecasts", handler, supports_response=SupportsResponse.ONLY
-        )
-        return await call_on(hass, tool_entry(WITH_ARGS), {"entity_id": "weather.khky", "type": "hourly", "units": "imperial"})
+        register(hass, schema=FORECASTS)
+        tools = grant_tools(hass, ["weather.get_forecasts", "weather.get_forecasts"])
+        assert len(tools) == 1
+        assert tools[0] == ActionGrantTool(hass, "weather.get_forecasts", FORECASTS)
+        assert hash(tools[0]) == hash(ActionGrantTool(hass, "weather.get_forecasts", FORECASTS))
+        return True
 
-    result = with_hass(run)
-    assert result.error is True
-
-
-# --- two declarations of the same capability ---------------------------------
-
-
-def test_the_same_declaration_compares_equal():
-    """`MergedAPI` dedupes merged tools by equality, so two bundles that declare
-    the same thing hand the assistant one tool instead of two namespaced copies."""
-    assert tool_entry() == tool_entry()
-    assert hash(tool_entry()) == hash(tool_entry())
+    assert with_hass(run)
 
 
 def test_a_different_action_is_a_different_tool():
-    other = tool_entry(declared_tool(name="Forecast today", action="weather.get_hours"))
-    assert tool_entry() != other
-
-
-def test_different_fields_are_a_different_tool():
-    other = tool_entry(declared_tool(name="Forecast today", action="weather.get_forecasts"))
-    assert tool_entry() != other
-
-
-def test_a_different_parameter_list_is_a_different_tool():
-    """Same action, different question: a tool that takes an entity is not a tool
-    that takes none, so collapsing them would lose the schema."""
-    narrower = tool_entry(
-        declared_tool(name="Forecast today", action="weather.get_forecasts")
-    )
-    assert tool_entry(WITH_ARGS) != narrower
-
-    other_options = tool_entry(
-        declared_tool(
-            name="Forecast today",
-            action="weather.get_forecasts",
-            data={},
-            parameters=[
-                parameter("entity_id", "The weather entity to read."),
-                parameter("type", "How fine.", enum=["hourly"]),
-            ],
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        assert ActionGrantTool(hass, "weather.get_forecasts", FORECASTS) != ActionGrantTool(
+            hass, "light.turn_on", None
         )
-    )
-    assert tool_entry(WITH_ARGS) != other_options
+        return True
 
-
-def test_the_same_parameters_compare_equal():
-    assert tool_entry(WITH_ARGS) == tool_entry(WITH_ARGS)
-    assert hash(tool_entry(WITH_ARGS)) == hash(tool_entry(WITH_ARGS))
+    assert with_hass(run)
 
 
 def test_another_kind_of_tool_is_not_equal_to_ours():
-    """`NotImplemented` rather than False, so core comparing our tool with one of
-    its own falls back to that tool's own equality instead of failing silently."""
+    """Equality is `NotImplemented` for other kinds, so core comparing our tool
+    with one of its own falls back to that tool's own equality."""
 
     class Other(llm.Tool):
         name = "other"
@@ -370,25 +389,55 @@ def test_another_kind_of_tool_is_not_equal_to_ours():
         async def async_call(self, hass, tool_input, llm_context):
             return llm.ToolResult(data={})
 
-    assert tool_entry() != Other()
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        assert ActionGrantTool(hass, "weather.get_forecasts", FORECASTS) != Other()
+        return True
+
+    assert with_hass(run)
 
 
-def test_skill_tools_follow_declaration_order():
-    specs, errors = validate_tools(
-        [FORECAST, declared_tool(name="Turn on", action="light.turn_on")], set()
+def test_the_index_names_a_grant_by_the_name_the_tool_is_offered_under():
+    """The seam between the prompt and the tool list: a procedure written as
+    `weather.get_forecasts` and an index that says the same name have to point at
+    one tool whose name is also that."""
+
+    async def run(hass):
+        register(hass, schema=FORECASTS)
+        tool = grant_tools(hass, ["weather.get_forecasts"])[0]
+        assert tool_name("weather.get_forecasts") == tool.name
+        return True
+
+    assert with_hass(run)
+
+
+def test_a_bundle_naming_the_same_action_in_two_skills_offers_it_once():
+    bundle = SkillBundle(
+        title="Weather",
+        skills=[
+            Skill(slug="today", name="Today", description="d", body="b", actions=["weather.get_forecasts"]),
+            Skill(
+                slug="tomorrow",
+                name="Tomorrow",
+                description="d",
+                body="b",
+                actions=["weather.get_forecasts"],
+            ),
+        ],
     )
-    assert not errors
-    tools = skill_tools(specs)
-    assert [t.name for t in tools] == [
-        f"{TOOL_NAME_PREFIX}forecast-today",
-        f"{TOOL_NAME_PREFIX}turn-on",
-    ]
+    assert all_actions(bundle) == ["weather.get_forecasts"]
 
 
-def test_names_that_slug_alike_are_one_name():
-    """The identifier is derived, so 'Forecast Today' and 'forecast today' cannot
-    both occupy a tool name."""
-    assert slug_for("Forecast Today") == slug_for("forecast  today")
+def test_the_index_explains_grants_only_when_there_are_some():
+    plain = SkillBundle(title="x", skills=[Skill(slug="a", name="A", description="d", body="b")])
+    assert "grant" not in index_text(plain)
+    granted_bundle = SkillBundle(
+        title="x",
+        skills=[Skill(slug="a", name="A", description="d", body="b", actions=["weather.get_forecasts"])],
+    )
+    index = index_text(granted_bundle)
+    assert "weather__get_forecasts" in index
+    assert "twice_daily" not in index  # names only — the fields are the tool's business
 
 
 if __name__ == "__main__":  # pragma: no cover

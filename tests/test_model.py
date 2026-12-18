@@ -11,8 +11,6 @@ from conftest import (  # noqa: F401
     drop_field,
     legacy_set_row,
     legacy_skill_pointing_at_a_set,
-    declared_tool,
-    parameter,
     make_skill,
     replace_row,
     skill_dict,
@@ -21,7 +19,9 @@ from conftest import (  # noqa: F401
 )
 
 from ha_assist_skills.const import (
+    CONF_ACTIONS,
     CONF_NAME,
+    CONF_TOOLS_LEGACY,
     CONF_SET,
     CONF_SKILLS,
     MAX_SKILL_DESCRIPTION,
@@ -30,8 +30,11 @@ from ha_assist_skills.const import (
     SUBENTRY_TYPE_SKILL,
 )
 from ha_assist_skills.model import (
-    all_tools,
+    action_ids_of_row,
+    action_owners,
+    all_actions,
     find_skill,
+    is_action,
     index_text,
     parse_bundle,
     plan_migration,
@@ -40,9 +43,8 @@ from ha_assist_skills.model import (
     skills_of,
     slug_for,
     stored_slug,
-    tool_owners,
     validate_skill,
-    validate_tools,
+    validate_actions,
 )
 
 
@@ -375,231 +377,199 @@ def test_a_current_row_carries_no_grouping_field():
     assert CONF_SKILLS not in row.data
 
 
-# --- a capability a skill declares -------------------------------------------
+# --- the actions a skill grants ----------------------------------------------
 #
-# Declaring a tool is the one place a skill grants the assistant something to
-# call, so the rules here are the permission system: one name per bundle, an
-# action that is shaped like an action, and a read-only statement the author
-# wrote rather than one we guessed.
+# A grant is an action id and nothing else: no name, no description, no parameter
+# list. The rules here are therefore few, and they are the ones that keep an
+# assistant from being offered the same tool twice or told to call something that
+# cannot be a tool. Whether the action exists is the registry's to say, and the
+# config flow asks it.
 
-TOOL = declared_tool()
-
-
-def tools_of(*entries):
-    specs, errors = validate_tools(list(entries), set())
-    return specs, errors
+WEATHER_ACTION = "weather.get_forecasts"
 
 
-def test_a_skill_without_tools_is_still_a_skill():
+def granted(*ids, owners=None):
+    return validate_actions(list(ids), owners)
+
+
+def test_a_skill_with_no_grants_is_still_a_skill():
+    """Most procedures need nothing of their own: the assistant already reaches the
+    entities it is allowed to see."""
     skill, errors = validate_skill(skill_dict("Weather Today"), set())
     assert not errors
-    assert skill.tools == []
+    assert skill.actions == []
 
 
-def test_an_empty_tools_field_declares_nothing():
-    """Absent, blank and empty are the same thing: a skill with no capabilities is
-    still a skill, and nothing about it is an error."""
-    for empty in (None, "", []):
-        specs, errors = validate_tools(empty, set())
-        assert not errors, empty
-        assert specs == []
+def test_no_grants_in_any_shape_is_nothing_granted():
+    for raw in (None, [], "", [""]):
+        ids, refused = validate_actions(raw)
+        assert ids == []
+        assert all(why for why in refused.values()) or not raw
 
 
-def test_a_capability_needs_a_name_a_description_and_an_action():
-    specs, errors = tools_of({"action": "weather.get_forecasts"})
-    assert specs == []
-    assert any("'name' is required" in e for e in errors)
-    assert any("'description' is required" in e for e in errors)
+def test_an_action_id_is_accepted_as_written():
+    ids, refused = granted(WEATHER_ACTION)
+    assert ids == [WEATHER_ACTION]
+    assert not refused
 
 
-def test_the_description_is_required_because_the_model_reads_only_it():
-    _, errors = tools_of({"name": "Forecast", "action": "weather.get_forecasts"})
-    assert any("'description' is required" in e for e in errors)
-
-
-def test_an_action_is_written_as_domain_dot_action():
-    for bad in ("weather", ".get_forecasts", "a.b.c", ""):
-        _, errors = tools_of({"name": "x", "description": "d", "action": bad})
-        assert any("'action'" in e for e in errors), bad
-
-
-def test_data_must_be_a_mapping():
-    _, errors = tools_of({"name": "x", "description": "d", "action": "weather.get_forecasts", "data": "twice_daily"})
-    assert any("'data' must be a mapping" in e for e in errors)
-
-
-def test_read_only_is_written_by_the_author_and_not_guessed():
-    _, errors = tools_of({**TOOL, "read_only": "yes"})
-    assert any("'read_only' must be true or false" in e for e in errors)
-
-    spec, errors = tools_of({**TOOL, "read_only": True})
-    assert not errors and spec[0].read_only is True
-
-
-def test_a_tool_that_says_nothing_is_recorded_as_unsafe():
-    """Core treats an undeclared tool as writing and destructive; we store the
-    absence as False rather than inventing a read."""
-    spec, errors = tools_of({"name": "Water the garden", "description": "d", "action": "script.water"})
-    assert not errors
-    assert spec[0].read_only is False
-
-
-# A parameter is a field of the action the assistant may fill in. The shape is
-# checked here; whether the name is really one of that action's fields is the
-# config flow's job, because only it can read the action registry.
-
-def test_a_parameter_needs_a_name_and_a_description():
-    _, errors = tools_of({**TOOL, "parameters": [{}]})
-    assert any("'name' is required" in e for e in errors)
-    assert any("'description' is required" in e for e in errors)
-
-
-def test_a_parameter_name_is_an_actions_field_name():
-    """The model is offered this name and passes it to the action, so anything
-    else is a call the action will refuse. Surrounding space is trimmed, as with
-    every other stored name."""
-    for bad in ("Entity Id", "entity.id", "type of forecast", "_x", "1field"):
-        _, errors = tools_of({**TOOL, "parameters": [parameter(bad)]})
-        assert any("'name' is not an action field name" in e for e in errors), bad
-
-    specs, errors = tools_of({**TOOL, "parameters": [parameter(" entity_id ")]})
-    assert not errors
-    assert specs[0].parameters[0].name == "entity_id"
-
-
-def test_a_parameter_name_is_declared_once():
-    _, errors = tools_of(
-        {**TOOL, "parameters": [parameter("entity_id"), parameter("entity_id")]}
+def test_a_grant_written_as_an_action_block_keeps_only_the_id():
+    """The capability editor hands back the action plus whatever was filled in
+    while picking it; the fields are the model's to supply at call time."""
+    ids, refused = granted(
+        {"action": WEATHER_ACTION, "data": {"type": "hourly"}, "target": {"entity_id": "weather.khky"}}
     )
-    assert any("'entity_id' is declared twice" in e for e in errors)
+    assert ids == [WEATHER_ACTION]
+    assert not refused
 
 
-def test_enum_must_be_a_list_of_values():
-    for bad in ([], "hourly", ["", "  "]):
-        _, errors = tools_of({**TOOL, "parameters": [parameter("type", enum=bad)]})
-        assert any("'enum'" in e for e in errors), bad
+def test_text_that_is_not_an_action_id_is_refused():
+    for bad in ("weather", "weather get forecasts", "get_forecasts", "Weather.get", "weather.get_forecasts.extra", ""):
+        ids, refused = granted(bad)
+        assert ids == []
+        assert bad in refused or repr(bad) in refused
 
 
-def test_parameters_must_be_a_list_of_a_few_fields():
-    _, errors = tools_of({**TOOL, "parameters": {"entity_id": {}}})
-    assert any("'parameters' must be a list" in e for e in errors)
+def test_the_shape_rules_are_only_about_the_id():
+    assert is_action("light.turn_on")
+    assert is_action("my_domain.my_action_2")
+    assert not is_action("light")
+    assert not is_action(".turn_on")
+    assert not is_action("LIGHT.turn_on")
+    assert not is_action("light.turn.on")
 
-    too_many = [parameter(f"field_{n}") for n in range(7)]
-    _, errors = tools_of({**TOOL, "parameters": too_many})
-    assert any("over" in e and "parameters" in e for e in errors)
+
+def test_a_value_that_is_not_text_is_refused():
+    ids, refused = granted(7)
+    assert ids == []
+    assert "7" in refused
 
 
-def test_a_field_cannot_be_both_offered_and_pinned():
-    """Silently throwing away the model's value is a bug the author should see at
-    save time, not a precedence rule."""
-    _, errors = tools_of(
+def test_the_same_action_picked_twice_grants_one_tool():
+    ids, refused = granted(WEATHER_ACTION, WEATHER_ACTION)
+    assert ids == [WEATHER_ACTION]
+    assert not refused
+
+
+def test_a_second_skill_cannot_grant_the_same_action():
+    """The assistant would be offered one tool either way; the second grant says
+    nothing new, and the message names who owns it."""
+    ids, refused = granted(WEATHER_ACTION, owners={WEATHER_ACTION: "Morning Round"})
+    assert ids == []
+    assert refused[WEATHER_ACTION] == "already granted by 'Morning Round'"
+
+
+def test_a_skill_grants_at_most_the_stated_number():
+    """Every grant is a tool in every prompt the bundle is enabled for."""
+    from ha_assist_skills.const import MAX_ACTIONS_PER_SKILL
+
+    ids, refused = granted(*[f"example.action_{n}" for n in range(MAX_ACTIONS_PER_SKILL + 2)])
+    assert len(ids) == MAX_ACTIONS_PER_SKILL
+    assert "at most" in refused[f"example.action_{MAX_ACTIONS_PER_SKILL}"]
+
+
+def test_a_half_written_row_still_occupes_what_it_names():
+    """The form refuses a duplicate against rows that are themselves broken, so an
+    unreadable row must not make its action look free."""
+    assert action_ids_of_row(["weather.get_forecasts", {"no_action": 1}, 7]) == [WEATHER_ACTION]
+    assert action_ids_of_row([{"action": "script.morning_report"}]) == ["script.morning_report"]
+    assert action_ids_of_row(None) == []
+
+
+def test_the_owners_of_a_bundle_are_the_rows_that_grant_each_action():
+    records = [
+        skill_record(make_skill("k1", "Morning Round", actions=[WEATHER_ACTION])),
+        skill_record(make_skill("k2", "Severe weather", actions=["light.turn_on"])),
+        skill_record(make_skill("k3", "Broken", actions=["not-an-action"])),
+    ]
+    assert action_owners(records) == {WEATHER_ACTION: "Morning Round", "light.turn_on": "Severe weather"}
+
+
+def test_a_granted_action_is_recorded_on_the_row_it_belongs_to():
+    row = make_skill("k1", "Weather Today", actions=[WEATHER_ACTION])
+    record = skill_record(row)
+    assert record[CONF_ACTIONS] == [WEATHER_ACTION]
+
+
+def test_a_skill_gathers_the_actions_it_grants():
+    skill, errors = validate_skill(
         {
-            **TOOL,
-            "data": {"entity_id": "weather.khky"},
-            "parameters": [parameter("entity_id")],
-        }
+            "name": "Weather Today",
+            "description": "Use when the user asks about this.",
+            "body": "# Procedure\nDo the thing.",
+            "actions": [WEATHER_ACTION],
+        },
+        set(),
     )
-    assert any("'entity_id' is both a parameter and pinned" in e for e in errors)
+    assert not errors
+    assert skill.actions == [WEATHER_ACTION]
 
 
-def test_a_parameter_stored_as_a_record_is_read_back():
-    entry = declared_tool(
-        name="Forecast",
-        action="weather.get_forecasts",
-        data={},
-        parameters=[parameter("type", enum=["hourly", "twice_daily"])],
+def test_a_skill_refuses_a_grant_another_skill_in_the_bundle_has():
+    _, errors = validate_skill(
+        {
+            "name": "Weather Today",
+            "description": "Use when the user asks about this.",
+            "body": "# Procedure\nDo the thing.",
+            "actions": [WEATHER_ACTION],
+        },
+        set(),
+        {WEATHER_ACTION: "Morning Round"},
     )
-    _, read_errors = validate_tools(entry["parameters"], set())
-    assert read_errors  # a bare parameter list is not a tool list
-    specs, errors = tools_of(entry)
-    assert not errors
-    assert specs[0].parameters[0].name == "type"
-    assert specs[0].parameters[0].enum == ["hourly", "twice_daily"]
-    assert specs[0].parameters[0].required is True
+    assert any(WEATHER_ACTION in e and "Morning Round" in e for e in errors)
 
 
-def tools_must_be_a_list():
-    _, errors = validate_tools({"name": "x"}, set())
-    assert errors and "must be a list" in errors[0]
-    _, errors = validate_tools("weather.get_forecasts", set())
-    assert errors and "must be a list" in errors[0]
-
-
-def test_a_bundle_cannot_have_many_capabilities():
-    from ha_assist_skills.const import MAX_TOOLS_PER_SKILL
-
-    entries = [
-        declared_tool(name=f"Cap {i}", action=f"example.service_{i}")
-        for i in range(MAX_TOOLS_PER_SKILL + 1)
-    ]
-    _, errors = tools_of(*entries)
-    assert any("more than" in e for e in errors)
-
-
-def test_two_tools_with_the_same_name_are_one_name():
-    _, errors = tools_of(TOOL, declared_tool(name="forecast today"))
-    assert any("forecast-today" in e and "already a tool" in e for e in errors)
-
-
-def test_a_capability_name_is_taken_across_the_whole_bundle():
-    """Reading a bundle enforces the same rule the form does: the second row is
-    dropped with an error naming the name, and the first keeps it."""
-    rows = [
-        make_skill("k1", "Weather today", tools=[TOOL]),
-        make_skill("k2", "Tomorrow", tools=[declared_tool(name="forecast today")]),
-    ]
-    bundle, errors = parse_bundle("Weather", [skill_record(r) for r in rows])
-    assert any("already a tool" in e for e in errors)
-    assert any("Tomorrow" in e for e in errors)
-    assert [t.slug for t in bundle.skills[0].tools] == ["forecast-today"]
-    # A row that claims a name it does not have is not a valid skill, so it is
-    # dropped rather than offered with its tools missing — the same rule any other
-    # invalid field follows.
-    assert len(bundle.skills) == 1
-
-
-def test_a_capability_reaches_the_assistant_with_its_authored_fields():
-    row = make_skill("k1", "Weather today", tools=[TOOL])
-    bundle, errors = parse_bundle("Weather", [skill_record(row)])
-    assert not errors
-    spec = bundle.skills[0].tools[0]
-    assert spec.action == "weather.get_forecasts"
-    assert spec.data == {"type": "twice_daily"}
-
-
-def test_all_tools_lists_the_bundle_in_declaration_order():
-    rows = [
-        make_skill("k1", "Weather today", tools=[TOOL]),
-        make_skill("k2", "Severe weather", tools=[declared_tool(name="Open the shutters", action="cover.open_cover")]),
-    ]
-    bundle, errors = parse_bundle("Weather", [skill_record(r) for r in rows])
-    assert not errors
-    assert [t.slug for t in all_tools(bundle)] == ["forecast-today", "open-the-shutters"]
-
-
-def test_the_index_mentions_tools_only_when_some_skill_declares_one():
-    plain = parse_bundle("Weather", [skill_record(make_skill("k1", "Weather today"))])[0]
-    assert "tools" not in index_text(plain).lower()
-
-    declared = parse_bundle(
-        "Weather", [skill_record(make_skill("k1", "Weather today", tools=[TOOL]))]
-    )[0]
-    assert "declare tools" in index_text(declared).lower()
-
-
-def test_a_name_is_occupied_even_by_a_row_that_is_not_valid():
-    """A half-written tool still owns its name, so a broken row cannot make that
-    name look free to a second skill."""
-    broken = make_skill(
-        "k1", "Weather today", tools=[{"name": "Forecast today"}]
+def test_the_bundle_grants_each_action_once_in_row_order():
+    bundle, errors = parse_bundle(
+        "Weather",
+        [
+            skill_record(make_skill("k1", "Weather today", actions=[WEATHER_ACTION])),
+            skill_record(make_skill("k2", "Severe weather", actions=["light.turn_on"])),
+        ],
     )
-    owners = tool_owners([skill_record(broken)])
-    assert owners == {"forecast-today": "Weather today"}
+    assert not errors
+    assert all_actions(bundle) == [WEATHER_ACTION, "light.turn_on"]
 
 
-def test_tool_owners_reports_the_first_skill_as_the_owner():
-    rows = [
-        make_skill("k1", "Weather today", tools=[TOOL]),
-        make_skill("k2", "Tomorrow", tools=[declared_tool(name="forecast today")]),
-    ]
-    assert tool_owners([skill_record(r) for r in rows]) == {"forecast-today": "Weather today"}
+def test_an_action_granted_by_two_stored_rows_is_reported_once():
+    """A row written by hand, or edited before this rule existed: the bundle still
+    loads, and the second row is told the action is already granted."""
+    bundle, errors = parse_bundle(
+        "Weather",
+        [
+            skill_record(make_skill("k1", "Morning Round", actions=[WEATHER_ACTION])),
+            skill_record(make_skill("k2", "Weather today", actions=[WEATHER_ACTION])),
+        ],
+    )
+    assert all_actions(bundle) == [WEATHER_ACTION]
+    assert any("Morning Round" in e for e in errors)
+
+
+def test_the_index_tells_the_assistant_the_grants_are_called_by_their_own_names():
+    """A procedure that says `weather.get_forecasts` has to match what the tool
+    list says, or the model is offered a name it will never reach."""
+    bundle, errors = parse_bundle(
+        "Weather",
+        [skill_record(make_skill("k1", "Weather today", actions=[WEATHER_ACTION]))],
+    )
+    assert not errors
+    index = index_text(bundle)
+    assert "weather__get_forecasts" in index
+
+
+def test_a_row_written_by_the_previous_shape_loses_its_declaration():
+    """The version before this one stored a `tools` list of authored declarations.
+    Nothing reads that key now, so migration strips it rather than leaving a key
+    that means nothing; the procedure survives, and the action is picked again on
+    the capability step if it is still wanted."""
+    legacy = replace_row(
+        make_skill("k1", "Weather Today", slug="weather-today"),
+        **{CONF_TOOLS_LEGACY: [{"name": "Forecast today", "action": WEATHER_ACTION}]},
+    )
+    plan = plan_migration(_Entry([legacy, make_skill("k2", "Clean")]))
+    assert plan.strip == ["k1"]
+    assert set(dict(legacy.data)) == {"slug", "description", "body", CONF_TOOLS_LEGACY}
+
+
+if __name__ == "__main__":  # pragma: no cover
+    pytest.main([__file__])

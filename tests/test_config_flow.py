@@ -133,30 +133,30 @@ def test_reading_a_stored_slug_is_the_same_derivation_the_form_uses():
     assert stored_slug(skill_dict("Weather Forecast")) == "weather-forecast"
 
 
-def test_the_capability_step_reaches_the_browser_as_a_picker_and_an_editor():
-    """An `ActionSelector` for picking, a template editor for writing.
-
-    `TemplateSelector` is the only control in 2026.12 that is an editor rather
-    than a textarea, and it serializes as `{}` — no options to get wrong. Both
-    fields are optional: a skill with no capabilities submits nothing."""
+def test_the_capability_step_reaches_the_browser_as_the_actions_picker():
+    """One field, and it is Home Assistant's own picker: it serializes as `{}`
+    because everything it offers — every action, its fields, its targets — comes
+    from the registry, not from our schema. A skill that grants nothing submits
+    nothing."""
     fields = as_the_frontend_sees(_CAPABILITY_SCHEMA)
-    assert [f["name"] for f in fields] == ["add_action", "tools"]
-    assert [f["optional"] for f in fields] == [True, True]
+    assert [f["name"] for f in fields] == ["actions"]
+    assert [f["optional"] for f in fields] == [True]
     assert fields[0]["selector"]["action"] == {}
-    assert fields[1]["selector"]["template"] == {}
 
 
-def test_nothing_is_required_through_the_flow_validation():
-    """An empty submission is the common case: no capability, and the step's
-    parsing — not the schema — decides what typed text means."""
+def test_the_picker_passes_its_sequence_through_unchanged():
+    """`ActionSelector` validates nothing of the block and rewrites nothing — it is
+    the browser-side picker, and the value arrives as written. That is why the
+    step reads the id out of the block and refuses what is not one
+    (test_flow_steps): the schema cannot do it."""
     accepted = validate_through_the_field(_CAPABILITY_SCHEMA, {})
     assert accepted == {}
 
-    with_text = validate_through_the_field(
+    picked = validate_through_the_field(
         _CAPABILITY_SCHEMA,
-        {"tools": "- name: Forecast today\n  action: weather.get_forecasts\n"},
+        {"actions": [{"action": "weather.get_forecasts", "data": {"type": "hourly"}}]},
     )
-    assert with_text["tools"].startswith("- name:")
+    assert picked["actions"] == [{"action": "weather.get_forecasts", "data": {"type": "hourly"}}]
 
 
 def test_the_skill_step_no_longer_takes_the_tools_field():
