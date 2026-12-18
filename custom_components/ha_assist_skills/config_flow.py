@@ -61,6 +61,7 @@ from .model import (
     grants_of_row,
     skill_record,
     stored_slug,
+    tool_name,
     validate_grants,
     validate_skill,
 )
@@ -74,11 +75,18 @@ _BUNDLE_SCHEMA = vol.Schema(
     }
 )
 
-# A skill is authored in one form; its capabilities in the next. Two steps
-# because the second one is a code editor with its own loop — pick an action and
-# the draft appears in the box, then the author edits it — and putting that on
-# the same form as the procedure would make writing a skill feel like a form
-# wizard.
+# A skill is authored in two steps: what it may call, then what it says. The
+# picker is its own form because it is its own kind of control, and the procedure
+# is a template editor with a completion loop of its own. The order is the point:
+# the names a grant produces are the names the procedure has to use, so they are
+# known before the author starts writing and printed under the procedure field.
+def _call_names(grants: list[Grant]) -> str:
+    """The names the assistant will be offered, spelled as the author must write
+    them. A skill that grants nothing says so, because naming an unreachable
+    action in a procedure is the mistake this line exists to prevent."""
+    if not grants:
+        return "nothing — this skill grants no actions, so name only what the assistant can already reach"
+    return ", ".join(tool_name(grant.action) for grant in grants)
 _SKILL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): str,
@@ -166,12 +174,21 @@ class _RefusingFlow(ConfigSubentryFlow):
         error: str,
         reasons: list[str],
         granted_by: str | None = None,
+        placeholders: dict[str, str] | None = None,
     ) -> SubentryFlowResult:
         """The model-facing reasons are the ones a human can act on, so they
-        travel as placeholders rather than being re-derived here."""
-        placeholders = {"reasons": "\n".join(reasons)}
+        travel as placeholders rather than being re-derived here.
+
+        A step whose form text names something the flow computed (the callable
+        names) passes those through as well: a refused submit re-renders the form,
+        and the reference line must still say what it said.
+        """
+        shown = {"reasons": "\n".join(reasons)}
         if granted_by is not None:
-            placeholders["granted_by"] = granted_by
+            shown["granted_by"] = granted_by
+        if placeholders:
+            shown.update(placeholders)
+        placeholders = shown
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -181,18 +198,24 @@ class _RefusingFlow(ConfigSubentryFlow):
 
 
 class SkillSubentryFlow(_RefusingFlow):
-    """Author one skill: name it, say when to use it, write it, then grant it.
+    """Author one skill: pick what it may call, then write what it says.
 
-    Step one is the skill. Step two is what it may call: an action is picked from
-    Home Assistant's own picker, and nothing about it is typed — the tool the
-    grant becomes is built from the registry when an assistant is asked.
+    Capabilities come first. The names a grant produces are the names the
+    procedure has to use — `weather.get_forecasts` is offered as
+    `weather__get_forecasts` — and an author who writes one before picking it is
+    naming a tool the assistant is never offered. So the picks happen first and
+    the second screen prints them under the procedure field as the reference the
+    author is writing against. Nothing about an action is typed in either step:
+    the tool a grant becomes is built from the registry when an assistant is asked.
     """
 
     def __init__(self) -> None:
-        # Carried from the first step to the second: the flow object lives for
-        # the whole dialog, so the skill being authored is not re-typed.
-        self._draft: dict[str, Any] = {}
+        # Carried between the steps: the flow object lives for the whole dialog,
+        # so what was picked in step one is still there when step two is
+        # submitted, and a refused submit can re-render with the same reference.
         self._granted: list[Grant] = []
+        self._exclude_id: str | None = None
+        self._skill: Any = None
 
     def _taken_slugs(self, exclude_id: str | None) -> set[str]:
         """Identifiers already used in this bundle, except the edited row's."""
@@ -242,24 +265,112 @@ class SkillSubentryFlow(_RefusingFlow):
                 unknown.append(f"'{action}' is not an action Home Assistant knows.")
         return unknown
 
+    def _capability_form(
+        self, granted: list[Grant], step: str, slug: str | None = None
+    ) -> SubentryFlowResult:
+        """The picker, opened on what the row already grants.
+
+        The value is passed in the shape the editor itself writes: passing bare
+        ids opens it on an empty list, and the skill's grants would look as
+        though they had gone missing.
+        """
+        return self.async_show_form(
+            step_id=step,
+            data_schema=self.add_suggested_values_to_schema(
+                _CAPABILITY_SCHEMA,
+                {"actions": [grant.as_config() for grant in granted]},
+            ),
+            description_placeholders={} if slug is None else {"slug": slug},
+        )
+
+    async def _take_grants(
+        self, user_input: dict[str, Any], exclude_id: str | None, step: str
+    ) -> SubentryFlowResult | None:
+        """Hold what was picked, or refuse it."""
+        owners = self._granted_action_owners(exclude_id)
+        grants, refused = validate_grants(user_input.get("actions"), owners)
+        if refused:
+            # The reasons are exact phrases from validate_grants — the same seam
+            # _take_skill uses, matched rather than guessed at.
+            action, why = next(iter(refused.items()))
+            if why.startswith("already granted"):
+                error = "action_taken"
+            elif why.startswith("a skill grants at most"):
+                error = "actions_too_many"
+            else:
+                error = "action_invalid"
+            granted_by = why.split("'")[1] if why.startswith("already granted") else ""
+            return self._refuse_with_reasons(
+                step,
+                _CAPABILITY_SCHEMA,
+                user_input,
+                error,
+                [f"'{action}' is {why}."],
+                granted_by=granted_by or "another skill",
+            )
+
+        # Nothing to check when nothing was picked: the lookup is a whole
+        # registry read, and an empty pick is the normal way to finish a skill.
+        unknown = await self._unknown_actions([grant.action for grant in grants]) if grants else []
+        if unknown:
+            return self._refuse_with_reasons(
+                step, _CAPABILITY_SCHEMA, user_input, "action_unknown", unknown
+            )
+
+        self._granted = grants
+        return None
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
+        self._exclude_id = None
         if user_input is None:
-            return self.async_show_form(step_id="user", data_schema=_SKILL_SCHEMA)
-        refused = await self._take_skill(user_input, exclude_id=None, step="user")
+            return self._capability_form([], "user")
+        refused = await self._take_grants(user_input, exclude_id=None, step="user")
         if refused is not None:
             return refused
-        return await self.async_step_capabilities()
+        return await self.async_step_details()
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Edit the skill."""
+        """Edit the skill, starting from what it already may call."""
         subentry = self._get_reconfigure_subentry()
+        self._exclude_id = subentry.subentry_id
         if user_input is None:
+            # Say which skill is being edited: the dialog opens on its actions,
+            # not on its name, so the identifier is the only thing naming it here.
+            return self._capability_form(
+                grants_of_row(subentry.data.get(CONF_ACTIONS)),
+                "reconfigure",
+                slug=str(
+                    subentry.data.get(CONF_SLUG) or stored_slug(skill_record(subentry))
+                ),
+            )
+        refused = await self._take_grants(
+            user_input, exclude_id=subentry.subentry_id, step="reconfigure"
+        )
+        if refused is not None:
+            return refused
+        return await self.async_step_details()
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Write the skill, with this session's callable names beside the field."""
+        exclude_id = self._exclude_id
+        names = _call_names(self._granted)
+
+        if user_input is None:
+            if exclude_id is None:
+                return self.async_show_form(
+                    step_id="details",
+                    data_schema=_SKILL_SCHEMA,
+                    description_placeholders={"names": names},
+                )
+            subentry = self._get_reconfigure_subentry()
             return self.async_show_form(
-                step_id="reconfigure",
+                step_id="details",
                 data_schema=self.add_suggested_values_to_schema(
                     _SKILL_SCHEMA,
                     {
@@ -269,28 +380,24 @@ class SkillSubentryFlow(_RefusingFlow):
                     },
                 ),
                 description_placeholders={
+                    "names": names,
                     # A row written by this flow stores the identifier; an older
                     # one may not, and then its title is what it derives from.
                     "slug": str(
                         subentry.data.get(CONF_SLUG) or stored_slug(skill_record(subentry))
-                    )
+                    ),
                 },
             )
-        refused = await self._take_skill(
-            user_input, exclude_id=subentry.subentry_id, step="reconfigure"
-        )
+
+        refused = await self._take_skill(user_input, exclude_id=exclude_id, step="details")
         if refused is not None:
             return refused
-        return await self.async_step_capabilities()
+        return self._write_row(self._granted, exclude_id)
 
     async def _take_skill(
         self, user_input: dict[str, Any], exclude_id: str | None, step: str
     ) -> SubentryFlowResult | None:
-        """Hold the skill from step one, or refuse it.
-
-        The row's stored tools are carried along so the next step starts from
-        what the row already has; an edit that changes no capability keeps them.
-        """
+        """Hold the skill, or refuse it."""
         skill, errors = validate_skill(
             {
                 CONF_NAME: user_input.get(CONF_NAME),
@@ -323,72 +430,21 @@ class SkillSubentryFlow(_RefusingFlow):
                 error = "body_too_long"
             else:
                 error = "skill_invalid"
-            return self._refuse_with_reasons(step, _SKILL_SCHEMA, user_input, error, errors)
-
-        self._draft = {"skill": skill, "exclude_id": exclude_id}
-        # An edit starts from the row's grants; a new skill starts from none. The
-        # value is passed back to the picker as suggested values, in the shape the
-        # picker itself writes.
-        self._granted = (
-            []
-            if exclude_id is None
-            else grants_of_row(self._get_reconfigure_subentry().data.get(CONF_ACTIONS))
-        )
-        return None
-
-    async def async_step_capabilities(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """What this skill may call. Picking the actions is the whole of it."""
-        exclude_id = self._draft.get("exclude_id")
-        step = "capabilities"
-
-        if user_input is None:
-            # An edit starts from what the row already grants, in the shape the
-            # editor itself writes: passing the ids would open the picker on an
-            # empty list, and the skill's grants would look as though they had
-            # gone missing.
-            return self.async_show_form(
-                step_id=step,
-                data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA,
-                    {"actions": [grant.as_config() for grant in self._granted]},
-                ),
-            )
-
-        owners = self._granted_action_owners(exclude_id)
-        grants, refused = validate_grants(user_input.get("actions"), owners)
-        if refused:
-            # The reasons are exact phrases from validate_grants — the same seam
-            # _take_skill uses, matched rather than guessed at.
-            action, why = next(iter(refused.items()))
-            if why.startswith("already granted"):
-                error = "action_taken"
-            elif why.startswith("a skill grants at most"):
-                error = "actions_too_many"
-            else:
-                error = "action_invalid"
-            granted_by = why.split("'")[1] if why.startswith("already granted") else ""
             return self._refuse_with_reasons(
                 step,
-                _CAPABILITY_SCHEMA,
+                _SKILL_SCHEMA,
                 user_input,
                 error,
-                [f"'{action}' is {why}."],
-                granted_by=granted_by or "another skill",
+                errors,
+                placeholders={"names": _call_names(self._granted)},
             )
 
-        unknown = await self._unknown_actions([grant.action for grant in grants])
-        if unknown:
-            return self._refuse_with_reasons(
-                step, _CAPABILITY_SCHEMA, user_input, "action_unknown", unknown
-            )
-
-        return self._write_row(grants, exclude_id)
+        self._skill = skill
+        return None
 
     def _write_row(self, grants: list[Grant], exclude_id: str | None) -> SubentryFlowResult:
         """Store the skill and the actions it grants as this row."""
-        skill = self._draft["skill"]
+        skill = self._skill
 
         # The row's data, written from the validated skill field by field.
         # `name` is deliberately absent: the row title is the name, and storing it

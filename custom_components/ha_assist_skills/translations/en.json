@@ -26,41 +26,37 @@
       },
       "step": {
         "user": {
-          "title": "Add a skill",
-          "description": "A skill is one procedure: how to do something, or how to answer something, written for an assistant to follow. The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA skill names capabilities rather than bundling them: refer to what Home Assistant already exposes — `weather.get_forecasts`, `script.morning_report`, `homeassistant__search_actions` — and the agent performs them. If the assistant you use cannot reach an action by itself, the next step grants it: pick the action, and what the assistant is offered is built from what Home Assistant already documents about it.",
-          "data": {
-            "name": "Skill name",
-            "description": "When to use it",
-            "body": "Procedure"
-          },
-          "data_descriptions": {
-            "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
-            "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
-          }
-        },
-        "reconfigure": {
-          "title": "Edit a skill",
-          "description": "You are editing {slug}. Change the name, the routing description, or the procedure. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn.",
-          "data": {
-            "name": "Skill name",
-            "description": "When to use it",
-            "body": "Procedure"
-          },
-          "data_descriptions": {
-            "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
-            "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
-          }
-        },
-        "capabilities": {
           "title": "What this skill may call",
-          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Add an action only for what that assistant cannot reach on its own — an action whose answer is a response, like a weather forecast.\n\nPick the actions. What the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Anything you fill in while picking is kept, and it is decided: that field or that target is no longer something the assistant can supply. Leave a field blank to leave it the assistant's to fill. Submit with none picked to finish.",
+          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Add an action only for what that assistant cannot reach on its own — an action whose answer is a response, like a weather forecast.\n\nWhat the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Anything you fill in while picking is kept, and it is decided: that field or that target is no longer something the assistant can supply. Leave a field blank to leave it the assistant's to fill.\n\nPick the actions here, then write the procedure on the next screen. The names your picks become are printed there, so the procedure can name them exactly. Submit with none picked to finish.",
           "data": {
             "actions": "Actions this skill may call"
           },
           "data_descriptions": {
             "actions": "Every action Home Assistant knows, searchable by name or by target. Each action picked becomes a tool named after the action itself — `weather.get_forecasts` is offered as `weather__get_forecasts` — so write it the same way in the procedure. Fill in a target or a field when the answer should never vary; the assistant is then offered only what you left open. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead. A capability that needs several steps together is a script."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit what this skill may call",
+          "description": "You are editing {slug}. Change what it may call; the next screen holds its name, its routing description and its procedure.\n\nWhat the assistant is offered is built from each action's own entry in Home Assistant — its fields, the selectors it declares, and what it can act on — so there is nothing here to write and nothing to keep in sync. Anything you fill in while picking is kept, and it is decided: that field or that target is no longer something the assistant can supply. Leave a field blank to leave it the assistant's to fill.",
+          "data": {
+            "actions": "Actions this skill may call"
+          },
+          "data_descriptions": {
+            "actions": "The actions this skill grants are shown as you left them. Removing one takes it out of what the assistant is offered on its next turn. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead."
+          }
+        },
+        "details": {
+          "title": "Write the skill",
+          "description": "The name and the description are shown to the assistant on every turn where this bundle is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies.\n\nA procedure may name any capability the assistant can already reach — an exposed entity, an exposed script — not only the actions granted to this skill. Naming a capability is not the same as granting it.",
+          "data": {
+            "name": "Skill name",
+            "description": "When to use it",
+            "body": "Procedure"
+          },
+          "data_descriptions": {
+            "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
+            "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Names this skill may use: {names}. Templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
           }
         }
       },

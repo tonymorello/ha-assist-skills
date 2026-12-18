@@ -122,6 +122,16 @@ target, showing the action's real fields with their real controls. Nothing is ty
 about a capability — no name, no description, no parameter list, and therefore
 nothing to keep in sync when an integration changes its action.
 
+The dialog asks for the picks **before** the text. A procedure names its capability
+by the name the assistant is offered — `weather.get_forecasts` becomes
+`weather__get_forecasts` — and a name written before the pick is a tool nothing will
+ever offer. Neither step can correct that in the other's words, so the order is the
+fix, and the names the current picks produce are printed under the procedure field as
+its helper text: on every render of that screen, including a refused submit, and with
+a skill that grants nothing saying so rather than showing an empty list. The edit
+dialog opens on the picks as well; that first screen carries the skill's identifier,
+because it is the only thing there naming which skill is being edited.
+
 What the author filled in while picking is kept, and it is a decision: that field,
 or that target, is removed from what the assistant may supply and the action is
 called with the author's value. Leaving a field out leaves it the assistant's, taken
@@ -377,21 +387,24 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-Grants instead of authored declarations: 160 tests passing locally. **The capability
-step has not been driven in a live dialog since this change**, and no granted action
-has been called in a conversation yet — the tools are built against a real Home
-Assistant in tests, not yet against a model's choices.
+179 tests pass locally; the flow steps are driven directly, including the swapped
+order and the reference line under the procedure field.
 
-Two findings worth recording, both from the tests rather than from the plan: a tool
-whose parameters contain selectors needs `custom_serializer` on the API instance or
-`to_openapi` raises, which would break every prompt of an agent given the bundle —
-our instance supplies core's `selector_serializer`; and core rejects feature integers
-in a service description's target and drops the target with a warning, so
-`_target_config` drops them rather than handing a selector that would refuse.
+Verified live: the index an assistant receives from the real row, and the tool
+payload built against a real Home Assistant (`weather__get_forecasts`, its `type`
+enum, the pinned target stated as a value). Nothing is unverified by those.
 
-Deployed to VM106 after the 0.4.0 build: the modules, manifest, strings and
-translations, hash-verified. The live "Weather" skill has no stored capabilities, so
-nothing is orphaned by this change; the first thing worth doing is granting
-`weather.get_forecasts` on that skill and asking Janet what tomorrow looks like.
+Unverified, in order of importance:
+- the swapped dialog has not been driven in the live UI since the change — the
+  steps are exercised in tests against core's flow machinery, not in a browser;
+- no granted action has been called in a conversation yet, so the pinned target
+  has never been exercised by a model's choice;
+- whether a synthesised description is enough for a real model to pick the right
+  action (only 88 of 423 registry entries carry prose);
+- `read_only` for a grant-only tool, which has no author to ask.
+
+Deployed to VM106 as 0.5.5, hash-verified file for file. Stored rows are untouched
+by the reordered dialog: nothing in a row says which order wrote it, and the edit
+prefills both screens from what is stored.
 
 Nothing is pushed: Git has no remote, and Gitea is Tony's call.
