@@ -118,7 +118,8 @@ changes — `model.parse_set` is already the only reader.
   registry that re-syncs on add/remove/rename. The reader reads rows through a
   provider rather than a snapshot: editing a skill or moving it between sets
   touches no set row, so a stale list would offer a skill that has moved.
-- **B4 — deploy one real set through Janet.** Done on Britannia, 2026-12-18: a
+- **B4 — deploy one real set through Janet.** Done on VM106 (the `homeassistant`
+  VM on Britannia, pve01), 2026-12-18: a
   "Weather" set with one skill ("Weather today"), enabled on Janet. A voice turn
   ("How's the forecast looking for tomorrow?") produced
   `skills_read {skill: weather-today}` → the body rendered with live data
@@ -149,7 +150,8 @@ guard for both subentry types (every error and abort key has text, nothing
 unused, no angle brackets, every placeholder is one the flow supplies, and the
 limits stated in the messages are the limits the code enforces).
 
-Checked on Britannia, 2026-12-18: the set's row appears in ha-local-openai's LLM
+Checked on VM106 (the `homeassistant` VM on Britannia, pve01), 2026-12-18: the
+set's row appears in ha-local-openai's LLM
 API multi-select and Janet used it; the subentry dialogs rendered and were used to
 create the set and its skill; a body with Jinja rendered against real state.
 
