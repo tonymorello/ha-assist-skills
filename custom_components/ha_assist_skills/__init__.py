@@ -1,79 +1,63 @@
-"""Assist Skills: capability bundles (tool + skill) for Home Assistant assistants.
+"""Assist Skills: procedural knowledge for Home Assistant assistants.
 
-One config entry, one llm.API instance ("Skill Tools"). The integration is a
-loader: it scans the configured skills directory (default `skills/` under the
-HA config dir), and whatever valid bundles are in the folder at setup get
-registered. Each bundle is a directory following the Agent Skills convention —
-SKILL.md with frontmatter (name, description, procedure body) — plus an
-optional tool.yaml pairing it with an executable tool (shell command or
-python_script). Enabling the tool in the agent's LLM API settings enables the
-skill: the index in the prompt only names bundles whose tools exist.
+The integration is added once. Skill sets are added as subentries on that entry,
+and each set is registered as its own LLM API, which is what puts "Skills:
+Kitchen" in an assistant's LLM API settings as a checkbox. What is enabled is
+decided there, not here: this integration holds no per-agent assignment.
 
-Malformed bundles fail loudly — the error names the file and the bundle is
-skipped — never half-registered. Reloading the config entry re-scans the
-folder; hot-reload on file change is not in v0.1.
+A set's prompt contribution is its index — skill names and descriptions only.
+Bodies are read on demand, through the set's reader tool, and are rendered with
+Jinja at that moment. So a skill can carry live state and still cost nothing
+until an assistant decides it applies.
 
-Execution goes through HA's native runtime: shell commands via the
-shell_command component's executor, python scripts via the python_script
-service. Bundles are thin adapters (fetch, call a service, format output),
-not libraries — anything needing exotic dependencies is an integration's job.
+Skills name capabilities, they never bundle them: a procedure refers to scripts,
+entities, or `homeassistant__search_actions`, and Home Assistant executes them.
+This integration runs nothing, which is why nothing here depends on shell access.
+
+Adding, removing, or renaming a set changes the API list, so the entry's update
+listener re-syncs it. Editing a skill inside a set needs nothing: the API reads
+its subentry live when a prompt is built.
 """
 
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-from typing import Callable
-
-import voluptuous as vol
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, llm
 
-from .const import CONF_BUNDLE_DIR, DOMAIN
-from .loader import load_bundles
-from .llm_api import SkillsAPI
+from .const import DOMAIN
+from .llm_api import SetRegistry
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_BUNDLE_DIR = "skills"
 
-CONFIG_SCHEMA = vol.Schema(
-    {
-        vol.Optional(CONF_BUNDLE_DIR, default=DEFAULT_BUNDLE_DIR): cv.string,
-    }
-)
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Set up the integration (config entries only)."""
+    hass.data.setdefault(DOMAIN, {})
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    rel_dir = str(entry.data.get(CONF_BUNDLE_DIR) or DEFAULT_BUNDLE_DIR)
-    root = Path(hass.config.path(rel_dir))
+    """Offer one LLM API per skill set, and keep the offer in step with the entry."""
+    registry = SetRegistry(hass, entry)
+    registry.sync()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = registry
 
-    # Parsing touches the filesystem: run it off the event loop.
-    bundles, errors = await hass.async_add_executor_job(load_bundles, root)
+    async def on_entry_change(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        # Fires for subentry adds, removals, renames, and skill edits alike;
+        # only the first three change what is offered, and sync() does nothing
+        # when they have not.
+        registry.sync()
 
-    for err in errors:
-        _LOGGER.error("Assist Skills skipped a bundle: %s", err)
-
-    if not bundles:
-        _LOGGER.warning(
-            "Assist Skills found no executable bundles in %s; nothing registered.",
-            root,
-        )
-
-    api = SkillsAPI(hass, bundles)
-    unregister: Callable[[], None] = llm.async_register_api(hass, api)
-    entry.async_on_unload(unregister)
-
-    _LOGGER.info(
-        "Assist Skills registered %d tool(s) from %s: %s",
-        len(bundles),
-        root,
-        ", ".join(b.tool_name for b in bundles) or "(none)",
-    )
+    entry.async_on_unload(entry.add_update_listener(on_entry_change))
+    entry.async_on_unload(registry.unregister_all)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload: the entry's unload hooks unregister the APIs it offered."""
+    registries: dict[str, Any] = hass.data.get(DOMAIN, {})
+    registries.pop(entry.entry_id, None)
     return True

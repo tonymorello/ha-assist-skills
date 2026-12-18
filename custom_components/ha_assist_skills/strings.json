@@ -1,17 +1,104 @@
 {
   "config": {
-    "title": "Assist Skills",
     "step": {
       "user": {
-        "title": "Skills folder",
-        "description": "{dir_hint}",
-        "data": {
-          "bundle_dir": "Skills folder (relative to the config directory)"
-        }
+        "title": "Assist Skills",
+        "description": "Procedural knowledge for conversation assistants. After adding this integration, click \"Add skill set\" to name a set and describe what it is for, then add skills inside it: a name, a short description the assistant routes on, and a procedure it reads when a task matches. Each set is offered separately in an assistant's OWN LLM API settings as \"Skills: <set>\" — select it there to give that assistant the set. Only the index of names and descriptions is in every prompt; a procedure is read when the assistant uses it, so skills cost nothing until they are needed. Skills describe how to do something and name the actions Home Assistant already performs; nothing here runs on its own.",
+        "data": {}
       }
     },
     "abort": {
-      "already_configured": "Assist Skills is already configured."
+      "already_configured": "Assist Skills is already set up. Add skill sets from the integration page and select each set in an assistant's LLM API settings."
+    }
+  },
+  "config_subentries": {
+    "skill_set": {
+      "entry_type": "Skill set",
+      "initiate_flow": {
+        "user": "Add skill set",
+        "reconfigure": "Manage skill set"
+      },
+      "step": {
+        "user": {
+          "title": "Add skill set",
+          "description": "A skill set is a group of procedures one assistant can be given — the weather, the household's routines, how to answer questions about the paper machine. Name it for what it covers. The description is optional and is shown to the assistant wherever this set is named, so it can tell whether to look here; one sentence is enough. After creating the set, add skills inside it and select \"Skills: <set>\" in the assistant's LLM API settings to enable it.",
+          "data": {
+            "set_name": "Skill set name",
+            "description": "What this set covers"
+          },
+          "data_descriptions": {
+            "description": "Optional, and shown to the assistant wherever this set is named. Say what kind of task belongs here, for example \"Routines for the household: recycling days, water heater, HVAC schedules\"."
+          }
+        },
+        "reconfigure": {
+          "title": "Manage skill set",
+          "description": "Add, change, or remove a skill, or rename this set. Skills are edited one at a time. Renaming the set changes its name everywhere, including the row in each assistant's LLM API settings — an assistant that had it selected will need to select it again.",
+          "data": {
+            "action": "What would you like to do?"
+          }
+        },
+        "pick_skill": {
+          "title": "Choose a skill",
+          "description": "The skill this dialog will work on.",
+          "data": {
+            "skill": "Skill"
+          }
+        },
+        "add_skill": {
+          "title": "Add a skill",
+          "description": "The name and the description are shown to the assistant on every turn where this set is enabled: they are what it chooses the skill from, so keep them short and specific. The procedure is read only when the assistant decides this skill applies, and may contain Jinja templates — they are rendered when it is read, so the procedure can refer to live state. Name the actions the procedure uses; Home Assistant performs them.",
+          "data": {
+            "name": "Skill name",
+            "description": "When to use it",
+            "body": "Procedure"
+          },
+          "data_descriptions": {
+            "name": "What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
+            "description": "One or two sentences: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
+            "body": "Markdown the assistant reads and follows. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read."
+          }
+        },
+        "skill_form": {
+          "title": "Edit the skill {slug}",
+          "description": "Change the name, the routing description, or the procedure. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn. Nothing else in this set is affected.",
+          "data": {
+            "name": "Skill name",
+            "description": "When to use it",
+            "body": "Procedure"
+          },
+          "data_descriptions": {
+            "name": "What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
+            "description": "One or two sentences: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
+            "body": "Markdown the assistant reads and follows. Refer to actions by name, for example script__weather_forecast or a weather entity; templates like {{ states('number.water_heater') }} are rendered when the skill is read."
+          }
+        },
+        "edit_set": {
+          "title": "Rename this set",
+          "description": "Rename the set or change what it says it covers. Renaming changes the row in each assistant's LLM API settings, so an assistant that had it selected will need to select it again. The skills inside are untouched.",
+          "data": {
+            "set_name": "Skill set name",
+            "description": "What this set covers"
+          },
+          "data_descriptions": {
+            "description": "Optional, and shown to the assistant wherever this set is named. Say what kind of task belongs here."
+          }
+        }
+      },
+      "error": {
+        "set_name_required": "The set needs a name — it is what the assistant and the settings row are shown.",
+        "set_name_taken": "Another skill set already has that name. Each set is enabled by name, so they have to differ.",
+        "description_too_long": "That description is too long. It is shown to the assistant wherever this set is named, so it stays a sentence about what the set covers.",
+        "name_required": "The skill needs a name — the assistant is shown it, and an identifier is derived from it.",
+        "name_too_long": "That name is too long to become an identifier. Name the skill briefly; the detail belongs in the procedure.",
+        "skill_name_taken": "Another skill in this set already has that name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
+        "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",
+        "body_too_long": "That procedure is too long to store. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",
+        "skill_invalid": "That skill was not accepted: {reasons}"
+      },
+      "abort": {
+        "no_skills": "This set has no skills yet. Add one first.",
+        "unknown_skill": "That skill is no longer in this set. It may have been removed while this dialog was open."
+      }
     }
   }
 }

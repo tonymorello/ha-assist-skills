@@ -65,6 +65,18 @@ def slug_for(name: str) -> str:
     return unicode_slug.slugify(name)
 
 
+def stored_slug(raw: Any) -> str:
+    """The slug of a stored skill, deriving it when the entry predates slugs.
+
+    The identifier follows the name, so a stored slug is only ever a legacy
+    value or one we wrote; reading a set must not depend on it being present.
+    """
+    if not isinstance(raw, dict):
+        return ""
+    slug = str(raw.get(CONF_SLUG) or "").strip()
+    return slug or slug_for(str(raw.get(CONF_NAME) or ""))
+
+
 def validate_skill(raw: Any, taken: set[str] = frozenset()) -> tuple[Skill | None, list[str]]:
     """Return the skill, or the errors naming the field that failed.
 
