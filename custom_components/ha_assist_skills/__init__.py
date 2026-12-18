@@ -59,8 +59,8 @@ def _ensure_api_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
 
     taken = {
         str(other.data.get(CONF_API_ID))
-        for other in hass.config_entries.entries
-        if other.domain == DOMAIN and other.entry_id != entry.entry_id
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != entry.entry_id
     }
     if api_id in taken:
         api_id = f"{api_id}_{entry.entry_id[:8]}"

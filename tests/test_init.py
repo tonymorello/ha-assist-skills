@@ -26,11 +26,20 @@ class RecordingConfigEntries:
     """The config-entry callbacks the housekeeping uses, recorded."""
 
     def __init__(self, entries: list | None = None) -> None:
-        self.entries = entries if entries is not None else []
+        # `async_entries(domain)` is how core exposes the list; `ConfigEntries`
+        # has no `.entries` attribute, which is what the first live run hit.
+        self._entries = entries if entries is not None else []
         self.added: list = []
         self.removed: list[str] = []
         self.updated: list = []
         self.entry_updates: list = []
+
+    def async_entries(self, domain: str | None = None) -> list:
+        return [
+            entry
+            for entry in self._entries
+            if domain is None or entry.domain == domain
+        ]
 
     def async_add_subentry(self, entry, subentry) -> bool:
         self.added.append(subentry)
