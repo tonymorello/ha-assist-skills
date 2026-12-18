@@ -31,14 +31,12 @@
           "data": {
             "name": "Skill name",
             "description": "When to use it",
-            "body": "Procedure",
-            "tools": "Tools (optional)"
+            "body": "Procedure"
           },
           "data_descriptions": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters.",
-            "tools": "Optional. Capabilities this skill grants itself, as YAML:\n\n- name: Forecast today\n  description: Today's day and night outlook from the weather entity\n  action: weather.get_forecasts\n  data:\n    type: twice_daily\n    entity_id: weather.weather_forecast_khky\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`, with no arguments — the fields are written here, by you. Leave `data` out for an action that takes none. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. Up to 8 per skill, and no two skills in this bundle may declare the same name — the second refers to it in its procedure instead."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
           }
         },
         "reconfigure": {
@@ -47,14 +45,24 @@
           "data": {
             "name": "Skill name",
             "description": "When to use it",
-            "body": "Procedure",
-            "tools": "Tools (optional)"
+            "body": "Procedure"
           },
           "data_descriptions": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters.",
-            "tools": "Optional. Capabilities this skill grants itself, as YAML:\n\n- name: Forecast today\n  description: Today's day and night outlook from the weather entity\n  action: weather.get_forecasts\n  data:\n    type: twice_daily\n    entity_id: weather.weather_forecast_khky\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`, with no arguments — the fields are written here, by you. Leave `data` out for an action that takes none. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. Up to 8 per skill, and no two skills in this bundle may declare the same name — the second refers to it in its procedure instead."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Refer to actions by name, for example weather.get_forecasts or script.morning_report; templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
+          }
+        },
+        "capabilities": {
+          "title": "What this skill may call",
+          "description": "Optional. A skill needs no capability of its own: Home Assistant already gives an assistant the entities it is allowed to reach, and a script you expose becomes a tool by itself. Declare one only for what that assistant cannot reach on its own — an action whose answer is a response, not state, like a weather forecast.\n\nPick an action and a starting declaration is written into the box: the fields that action requires, drafted as parameters. Edit it there. Submit the box with no action picked to finish.",
+          "data": {
+            "add_action": "Add a capability from…",
+            "tools": "Capabilities (YAML)"
+          },
+          "data_descriptions": {
+            "add_action": "Optional. Every action Home Assistant knows. Choosing one writes a declaration into the box below; it is not saved until you submit the box.",
+            "tools": "A YAML list; each entry declares one action, the fields you pin under `data`, and the fields the assistant may supply under `parameters`:\n\n- name: Forecast\n  description: Read a forecast from a weather entity\n  action: weather.get_forecasts\n  parameters:\n    - name: entity_id\n      description: the weather entity to read\n      required: true\n    - name: type\n      description: how fine-grained the forecast should be\n      required: true\n      enum: [hourly, twice_daily]\n  read_only: true\n\nThe assistant is offered a tool named after `name`, prefixed `ha_assist_skills__`. `parameters` names fields of that action; pin a field in `data` instead when the answer should never vary. Values in `data` are rendered as Jinja when the tool is called, so an entity can be chosen from live state. `read_only` is your statement: a tool that says nothing is treated as writing and destructive. One action per declaration — several steps together is a script. Up to 8 per skill, and no two skills in this bundle may declare the same name; the second refers to it in its procedure instead."
           }
         }
       },
@@ -75,7 +83,10 @@
         "tool_description_invalid": "A tool needs a description: it is the only thing the model reads before deciding to call it. {reasons}",
         "tool_action_invalid": "A tool's action is written as 'domain.action', for example weather.get_forecasts. {reasons}",
         "tool_action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
-        "tool_read_only_invalid": "'read_only' is true or false — whether this capability only reads. {reasons}"
+        "tool_read_only_invalid": "'read_only' is true or false — whether this capability only reads. {reasons}",
+        "tool_parameter_unknown": "That is not a field of the action you picked. Name the action's own fields — they are listed in the message. {reasons}",
+        "tool_parameter_enum_out_of_range": "The action does not offer that value. Its own list of values is in the message; keep `enum` inside it, or leave `enum` out and let the action answer. {reasons}",
+        "tool_parameter_required_missing": "The action cannot be called without that field: pin it under `data`, or offer it as a parameter. {reasons}"
       }
     }
   }

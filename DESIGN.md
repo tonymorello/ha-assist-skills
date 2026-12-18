@@ -114,26 +114,53 @@ overview of exposed entities; a weather entity's attributes carry no forecast, a
 the `HassGetWeather` intent returns the entity's state. So a forecast is data no
 read-only path produces.
 
-So a skill may declare the action it needs. The field is YAML, in the skill form,
-under the procedure:
+So a skill may declare the action it needs. Authoring is its own step after the
+procedure: an `ActionSelector` over every action Home Assistant knows, and the
+declarations themselves in a template-backed editor — YAML parsed when the step is
+submitted, Jinja rendered inside string values when the tool is called. Picking an
+action drafts the declaration into the box (the action's required fields and its
+target, as parameters; the tool's own description left blank, because only the
+author knows when the assistant should reach for it); the author edits it and
+submits the box.
 
 ```yaml
-- name: Forecast today
-  description: Today's day and night outlook from the weather entity
+- name: Forecast
+  description: Read a forecast from a weather entity
   action: weather.get_forecasts
-  data:
-    type: twice_daily
-    entity_id: weather.weather_forecast_khky
+  parameters:
+    - name: entity_id
+      description: the weather entity to read
+      required: true
+    - name: type
+      description: how fine-grained the forecast should be
+      required: true
+      enum: [hourly, twice_daily]
   read_only: true
 ```
 
-That becomes a tool named `ha_assist_skills__forecast-today` with **no
-arguments**: the fields were written by someone who knows which entity and which
-forecast type, so the model only decides *when*. This is why the design no longer
-says "we execute nothing" — it says a skill grants itself exactly the actions it
-names, and nothing else gains them. Enabling core's admin API instead would give
-an assistant every action in the registry, and would fail the whole turn for a
-non-admin caller because `requires_admin` is checked on the *merged* API.
+That becomes a tool named `ha_assist_skills__forecast` whose arguments are exactly
+the fields the assistant is allowed to decide. `data` is the opposite half: fields
+the author pins, so the answer never varies — and a field may be pinned *or*
+offered, never both. `parameters` is validated against the action's own description
+before anything is stored: an unknown field name, an `enum` value the action does
+not offer, and a required field that is neither pinned nor offered are all refused
+at save, because each of them would otherwise cost a call that fails every time
+and a message in a conversation instead of a dialog.
+
+The schema is built the way core's own tools build theirs (`components/config/llm.py`):
+`probatio` markers carrying descriptions, `All(str, Strip, NonEmpty)` for open
+strings and `All(str, Lower, In([...]))` for enumerated ones, called inside
+`async_call` to validate and coerce what the model sent. Selectors do not belong in
+a tool's `parameters` — they belong in config flows.
+
+One action per declaration is the limit: an action with a response is a tool, and
+a capability that needs several steps together is a script, which core already
+exposes as `script__<name>` with the UI's code assistance and validation. This is
+why the design no longer says "we execute nothing" — it says a skill grants itself
+exactly the actions it names, and nothing else gains them. Enabling core's admin
+API instead would give an assistant every action in the registry, and would fail
+the whole turn for a non-admin caller because `requires_admin` is checked on the
+*merged* API.
 
 The rules that keep it small, in the order they are enforced:
 
@@ -177,7 +204,8 @@ rows live.
 Skills are config subentries, so they are edited in the UI, backed up by Home
 Assistant, and need no SSH, no file deploy, and no second store. A skill holds a
 slug derived from its name, a description, a body, and optionally a list of
-declared capabilities (`name`, `description`, `action`, `data`, `read_only`). Its
+declared capabilities (`name`, `description`, `action`, `data`, `read_only`, and the
+`parameters` the assistant may fill in). Its
 name is stored once, as the row title; `slug` is kept because the assistant reads
 skills by identifier and a name is not an identifier. A tool's name is stored
 because it is authored text with no other home; its identifier is derived from it
@@ -225,7 +253,8 @@ changes — `model.parse_bundle` is already the only reader.
 - **B5 — flatten.** Done in code, awaiting a live pass: the `skill_set` type is
   gone, skills are subentries of the entry, one API per entry, and the
   migration/orphan bookkeeping above replaces the rules that tracked sets.
-- **B6 — declared capabilities.** Done in code: the tools field, save-time action
+- **B6 — declared capabilities.** Done in code: the capability step, drafted
+  parameters, save-time action
   validation, per-bundle name uniqueness with the owner named, self-prefixed tool
   names, equality so two bundles wanting one capability offer it once, and
   annotations from the author's `read_only`. Aiming at the exact gap observed on
@@ -254,8 +283,9 @@ steps driven directly (`test_flow_steps.py` — a subentry flow needs only
 `handler`, a `context` carrying `source` and a hass whose
 `config_entries.async_get_known_entry` resolves the entry), the form schemas
 serialized exactly as core serializes them for the frontend, the template field
-accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the tools
-field reaching the browser as a multiline text control, declared tools called
+accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the
+capability step drafting a declaration from an action's own description and
+refusing parameters that action does not have, declared tools called
 through a real service registry (fields passed through as authored, a response
 asked for only when `supports_response` says there is one, a missing or failing
 action reported as a message), equality and merge behaviour through
@@ -330,7 +360,10 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-Flattened, with declared capabilities on top of it: 141 tests passing locally.
+Flattened, with declared capabilities and their parameters on top of it: 164 tests
+passing locally. **The capability step has never been driven in a live dialog** —
+no restart has happened since the tools work, so nothing has been observed on the
+frontend, and no declared tool has been called in a conversation yet.
 Everything on disk is on VM106 — the six modules, manifest, strings, translations,
 brand assets — and every hash matches; one restart is what remains. That entry is
 empty, so the flattening migration is a no-op and the worst case is a logged setup

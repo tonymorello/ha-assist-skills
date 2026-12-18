@@ -12,6 +12,7 @@ from conftest import (  # noqa: F401
     legacy_set_row,
     legacy_skill_pointing_at_a_set,
     declared_tool,
+    parameter,
     make_skill,
     replace_row,
     skill_dict,
@@ -443,7 +444,81 @@ def test_a_tool_that_says_nothing_is_recorded_as_unsafe():
     assert spec[0].read_only is False
 
 
-def test_tools_must_be_a_list():
+# A parameter is a field of the action the assistant may fill in. The shape is
+# checked here; whether the name is really one of that action's fields is the
+# config flow's job, because only it can read the action registry.
+
+def test_a_parameter_needs_a_name_and_a_description():
+    _, errors = tools_of({**TOOL, "parameters": [{}]})
+    assert any("'name' is required" in e for e in errors)
+    assert any("'description' is required" in e for e in errors)
+
+
+def test_a_parameter_name_is_an_actions_field_name():
+    """The model is offered this name and passes it to the action, so anything
+    else is a call the action will refuse. Surrounding space is trimmed, as with
+    every other stored name."""
+    for bad in ("Entity Id", "entity.id", "type of forecast", "_x", "1field"):
+        _, errors = tools_of({**TOOL, "parameters": [parameter(bad)]})
+        assert any("'name' is not an action field name" in e for e in errors), bad
+
+    specs, errors = tools_of({**TOOL, "parameters": [parameter(" entity_id ")]})
+    assert not errors
+    assert specs[0].parameters[0].name == "entity_id"
+
+
+def test_a_parameter_name_is_declared_once():
+    _, errors = tools_of(
+        {**TOOL, "parameters": [parameter("entity_id"), parameter("entity_id")]}
+    )
+    assert any("'entity_id' is declared twice" in e for e in errors)
+
+
+def test_enum_must_be_a_list_of_values():
+    for bad in ([], "hourly", ["", "  "]):
+        _, errors = tools_of({**TOOL, "parameters": [parameter("type", enum=bad)]})
+        assert any("'enum'" in e for e in errors), bad
+
+
+def test_parameters_must_be_a_list_of_a_few_fields():
+    _, errors = tools_of({**TOOL, "parameters": {"entity_id": {}}})
+    assert any("'parameters' must be a list" in e for e in errors)
+
+    too_many = [parameter(f"field_{n}") for n in range(7)]
+    _, errors = tools_of({**TOOL, "parameters": too_many})
+    assert any("over" in e and "parameters" in e for e in errors)
+
+
+def test_a_field_cannot_be_both_offered_and_pinned():
+    """Silently throwing away the model's value is a bug the author should see at
+    save time, not a precedence rule."""
+    _, errors = tools_of(
+        {
+            **TOOL,
+            "data": {"entity_id": "weather.khky"},
+            "parameters": [parameter("entity_id")],
+        }
+    )
+    assert any("'entity_id' is both a parameter and pinned" in e for e in errors)
+
+
+def test_a_parameter_stored_as_a_record_is_read_back():
+    entry = declared_tool(
+        name="Forecast",
+        action="weather.get_forecasts",
+        data={},
+        parameters=[parameter("type", enum=["hourly", "twice_daily"])],
+    )
+    _, read_errors = validate_tools(entry["parameters"], set())
+    assert read_errors  # a bare parameter list is not a tool list
+    specs, errors = tools_of(entry)
+    assert not errors
+    assert specs[0].parameters[0].name == "type"
+    assert specs[0].parameters[0].enum == ["hourly", "twice_daily"]
+    assert specs[0].parameters[0].required is True
+
+
+def tools_must_be_a_list():
     _, errors = validate_tools({"name": "x"}, set())
     assert errors and "must be a list" in errors[0]
     _, errors = validate_tools("weather.get_forecasts", set())

@@ -33,11 +33,17 @@ CONF_TOOL_NAME = "name"  # display name; the identifier is its slug, as with ski
 CONF_TOOL_DESCRIPTION = "description"  # what the assistant is told the tool does
 CONF_TOOL_ACTION = "action"  # 'domain.action', validated against the action registry
 CONF_TOOL_DATA = "data"  # the fields of the action, including entity_id
-CONF_TOOL_READ_ONLY = "read_only"  # the author's statement; core defaults to unsafe
+CONF_TOOL_READ_ONLY = "read_only"
+CONF_TOOL_PARAMETERS = "parameters"  # the author's statement; core defaults to unsafe
 
 # Tools are in every prompt the bundle is enabled for — one schema each, so a
 # bundle's capabilities stay few.
 MAX_TOOLS_PER_SKILL = 8
+# A parameter is in every prompt the bundle is enabled for, so a tool may carry
+# few of them and each description stays short.
+MAX_PARAMS_PER_TOOL = 6
+MAX_PARAM_NAME = 40
+MAX_PARAM_DESCRIPTION = 200
 MAX_TOOL_NAME = 64
 MAX_TOOL_DESCRIPTION = 200
 

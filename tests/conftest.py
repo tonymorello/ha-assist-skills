@@ -35,6 +35,7 @@ from ha_assist_skills.const import (  # noqa: E402
     CONF_TOOL_DATA,
     CONF_TOOL_DESCRIPTION,
     CONF_TOOL_NAME,
+    CONF_TOOL_PARAMETERS,
     CONF_TOOL_READ_ONLY,
     CONF_TOOLS,
     SUBENTRY_TYPE_SET_LEGACY,
@@ -181,15 +182,36 @@ def declared_tool(
     description: str = "Today's day and night outlook.",
     data: dict[str, Any] | None = None,
     read_only: bool = True,
+    parameters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A capability as a row stores it, after the form parsed it from YAML."""
-    return {
+    row: dict[str, Any] = {
         CONF_TOOL_NAME: name,
         CONF_TOOL_DESCRIPTION: description,
         CONF_TOOL_ACTION: action,
-        CONF_TOOL_DATA: data or {"type": "twice_daily"},
+        CONF_TOOL_DATA: data if data is not None else {"type": "twice_daily"},
         CONF_TOOL_READ_ONLY: read_only,
     }
+    if parameters:
+        row[CONF_TOOL_PARAMETERS] = parameters
+    return row
+
+
+def parameter(
+    name: str = "entity_id",
+    description: str = "The weather entity to read.",
+    required: bool = True,
+    enum: list[str] | None = None,
+) -> dict[str, Any]:
+    """One field of an action offered to the assistant."""
+    entry: dict[str, Any] = {
+        CONF_NAME: name,
+        CONF_DESCRIPTION: description,
+        "required": required,
+    }
+    if enum is not None:
+        entry["enum"] = enum
+    return entry
 
 
 def legacy_skill_pointing_at_a_set(

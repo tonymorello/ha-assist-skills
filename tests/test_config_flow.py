@@ -23,6 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from ha_assist_skills.config_flow import (
     AssistSkillsConfigFlow,
     _BUNDLE_SCHEMA,
+    _CAPABILITY_SCHEMA,
     _SKILL_SCHEMA,
 )
 from ha_assist_skills.model import stored_slug
@@ -72,10 +73,11 @@ def test_the_bundle_form_asks_for_one_name():
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_skill_form_has_its_three_required_fields_and_optional_tools():
+def test_the_skill_form_has_its_three_fields_and_nothing_else():
+    """Capabilities are authored on the next step, so this form is only the skill."""
     fields = as_the_frontend_sees(_SKILL_SCHEMA)
-    assert [f["name"] for f in fields] == ["name", "description", "body", "tools"]
-    assert [f["required"] for f in fields] == [True, True, True, False]
+    assert [f["name"] for f in fields] == ["name", "description", "body"]
+    assert [f["required"] for f in fields] == [True, True, True]
     assert fields[0]["type"] == "string"
     assert fields[1]["type"] == "string"
 
@@ -131,34 +133,42 @@ def test_reading_a_stored_slug_is_the_same_derivation_the_form_uses():
     assert stored_slug(skill_dict("Weather Forecast")) == "weather-forecast"
 
 
-def test_the_tools_field_reaches_the_browser_as_a_multiline_text_box():
-    """There is no YAML editor selector in Home Assistant 2026.12, so the field is
-    a plain multiline text control and the step parses what is typed into it. It
-    still has to serialize, which is where an unsupported construct fails the
-    dialog rather than the flow."""
-    fields = as_the_frontend_sees(_SKILL_SCHEMA)
-    tools = [f for f in fields if f.get("name") == "tools"]
-    assert len(tools) == 1
-    assert tools[0]["optional"] is True
-    assert tools[0]["selector"]["text"]["multiline"] is True
+def test_the_capability_step_reaches_the_browser_as_a_picker_and_an_editor():
+    """An `ActionSelector` for picking, a template editor for writing.
+
+    `TemplateSelector` is the only control in 2026.12 that is an editor rather
+    than a textarea, and it serializes as `{}` — no options to get wrong. Both
+    fields are optional: a skill with no capabilities submits nothing."""
+    fields = as_the_frontend_sees(_CAPABILITY_SCHEMA)
+    assert [f["name"] for f in fields] == ["add_action", "tools"]
+    assert [f["optional"] for f in fields] == [True, True]
+    assert fields[0]["selector"]["action"] == {}
+    assert fields[1]["selector"]["template"] == {}
 
 
-def test_the_tools_field_is_optional_through_the_flow_validation():
-    """A skill without capabilities is the common case, so the schema must not
-    demand the field — and text in it is the step's to parse, not the schema's."""
-    accepted = validate_through_the_field(
-        _SKILL_SCHEMA,
-        {"name": "Weather Today", "description": "d", "body": "Read the entity."},
-    )
-    assert "tools" not in accepted
+def test_nothing_is_required_through_the_flow_validation():
+    """An empty submission is the common case: no capability, and the step's
+    parsing — not the schema — decides what typed text means."""
+    accepted = validate_through_the_field(_CAPABILITY_SCHEMA, {})
+    assert accepted == {}
 
     with_text = validate_through_the_field(
-        _SKILL_SCHEMA,
-        {
-            "name": "Weather Today",
-            "description": "d",
-            "body": "Read the entity.",
-            "tools": "- name: Forecast today\n  action: weather.get_forecasts\n",
-        },
+        _CAPABILITY_SCHEMA,
+        {"tools": "- name: Forecast today\n  action: weather.get_forecasts\n"},
     )
     assert with_text["tools"].startswith("- name:")
+
+
+def test_the_skill_step_no_longer_takes_the_tools_field():
+    """A field that moved is refused, not silently dropped: a stale submission
+    would otherwise look like a skill with no capabilities."""
+    with pytest.raises(vol.Invalid):
+        validate_through_the_field(
+            _SKILL_SCHEMA,
+            {
+                "name": "Weather Today",
+                "description": "d",
+                "body": "Read the entity.",
+                "tools": "- name: Forecast\n",
+            },
+        )

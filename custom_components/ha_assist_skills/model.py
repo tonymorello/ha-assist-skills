@@ -23,6 +23,7 @@ and skipped; the rest of the bundle still loads.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,8 +44,12 @@ from .const import (
     CONF_TOOL_DATA,
     CONF_TOOL_DESCRIPTION,
     CONF_TOOL_NAME,
+    CONF_TOOL_PARAMETERS,
     CONF_TOOL_READ_ONLY,
     CONF_TOOLS,
+    MAX_PARAM_DESCRIPTION,
+    MAX_PARAM_NAME,
+    MAX_PARAMS_PER_TOOL,
     MAX_SKILL_BODY,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
@@ -58,8 +63,29 @@ from .const import (
 
 
 @dataclass(slots=True)
+class ParameterSpec:
+    """One field of an action the assistant is allowed to supply.
+
+    `name` is the action's own field name — the model is offered that name, so
+    an invented one would be a call the action refuses. `enum` constrains the
+    value to the action's own options where it has them; leaving it out passes
+    through whatever the model chooses and lets the action answer.
+    """
+
+    name: str
+    description: str
+    required: bool = False
+    enum: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class ToolSpec:
-    """One capability a skill declares: an action, with its fields written out.
+    """One capability a skill declares: exactly one action, with its fields.
+
+    Fields the assistant supplies are `parameters`; fields written by the author
+    are `data`. A capability needing several actions is a script — Home Assistant
+    exposes exposed scripts as tools itself (`components/script/llm.py`), better
+    than a second mechanism here.
 
     The slug is derived from the name the same way a skill's is, so what the
     author typed as a display name is what the assistant is offered. `read_only`
@@ -72,6 +98,7 @@ class ToolSpec:
     description: str
     action: str
     data: dict[str, Any] = field(default_factory=dict)
+    parameters: list[ParameterSpec] = field(default_factory=list)
     read_only: bool = False
 
 
@@ -127,10 +154,73 @@ def stored_slug(raw: Any) -> str:
     return slug or slug_for(str(raw.get(CONF_NAME) or ""))
 
 
+_FIELD_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+
+
 def is_action(value: str) -> bool:
     """`domain.action`, both halves present. The same shape cv.service accepts."""
     domain, _, action = value.partition(".")
     return bool(domain) and bool(action) and "." not in action
+
+
+def is_field_name(value: str) -> bool:
+    """An action field name: a lowercase key, nothing dotted or spaced."""
+    return bool(value) and value == value.strip().lower() and _FIELD_NAME_RE.fullmatch(value) is not None
+
+
+def validate_parameter(raw: Any, taken: set[str]) -> tuple[ParameterSpec | None, list[str]]:
+    """One parameter of a declared capability, or the errors naming what failed.
+
+    Whether the name is really a field of the action is decided by the config
+    flow, which has the action registry; here we only decide the shape.
+    """
+    if not isinstance(raw, Mapping):
+        return None, ["a parameter is not a mapping of name and description"]
+
+    errors: list[str] = []
+    name = str(raw.get(CONF_NAME) or "").strip()
+    description = str(raw.get(CONF_DESCRIPTION) or "").strip()
+    required = raw.get("required", False)
+    enum = raw.get("enum")
+
+    if not name:
+        errors.append("'name' is required — the model is offered this name")
+    elif len(name) > MAX_PARAM_NAME:
+        errors.append(f"'name' is over {MAX_PARAM_NAME} characters")
+    elif not is_field_name(name):
+        errors.append(
+            f"'name' is not an action field name: {name!r} — use a lowercase key "
+            "like 'entity_id'"
+        )
+    elif name in taken:
+        errors.append(f"'{name}' is declared twice on this tool")
+    if not description:
+        errors.append(
+            "'description' is required — it is how the model knows what to put here"
+        )
+    elif len(description) > MAX_PARAM_DESCRIPTION:
+        errors.append(f"'description' is over {MAX_PARAM_DESCRIPTION} characters")
+    if not isinstance(required, bool):
+        errors.append("'required' must be true or false")
+    if enum is not None:
+        if not isinstance(enum, list) or not enum:
+            errors.append("'enum' must be a non-empty list of allowed values")
+        elif any(not isinstance(v, str) or not v.strip() for v in enum):
+            errors.append("'enum' must contain only non-empty strings")
+        elif len(enum) > 20:
+            errors.append("'enum' is over 20 values")
+
+    if errors:
+        return None, errors
+    return (
+        ParameterSpec(
+            name=name,
+            description=description,
+            required=bool(required),
+            enum=[str(v).strip() for v in enum] if enum else [],
+        ),
+        [],
+    )
 
 
 def validate_tool(raw: Any, taken: set[str]) -> tuple[ToolSpec | None, list[str]]:
@@ -149,6 +239,7 @@ def validate_tool(raw: Any, taken: set[str]) -> tuple[ToolSpec | None, list[str]
     action = str(raw.get(CONF_TOOL_ACTION) or "").strip()
     data = raw.get(CONF_TOOL_DATA)
     read_only = raw.get(CONF_TOOL_READ_ONLY, False)
+    raw_parameters = raw.get(CONF_TOOL_PARAMETERS)
 
     if not name:
         errors.append("'name' is required — the assistant is offered this name")
@@ -181,6 +272,30 @@ def validate_tool(raw: Any, taken: set[str]) -> tuple[ToolSpec | None, list[str]
     elif slug and slug in taken:
         errors.append(f"'{slug}' is already a tool in this bundle")
 
+    parameters: list[ParameterSpec] = []
+    if raw_parameters is not None and raw_parameters != "" and raw_parameters != []:
+        if not isinstance(raw_parameters, list):
+            errors.append("'parameters' must be a list of field declarations")
+        elif len(raw_parameters) > MAX_PARAMS_PER_TOOL:
+            errors.append(f"'parameters' is over {MAX_PARAMS_PER_TOOL} fields")
+        else:
+            seen: set[str] = set()
+            for raw_parameter in raw_parameters:
+                spec, parameter_errors = validate_parameter(raw_parameter, seen)
+                errors.extend(parameter_errors)
+                if spec is not None:
+                    seen.add(spec.name)
+                    parameters.append(spec)
+    # A field both pinned and offered would mean the model's value is silently
+    # thrown away, so it is a mistake rather than a precedence rule.
+    if isinstance(data, Mapping):
+        for spec in parameters:
+            if spec.name in data:
+                errors.append(
+                    f"'{spec.name}' is both a parameter and pinned in 'data' — "
+                    "choose one"
+                )
+
     if errors:
         return None, errors
     return (
@@ -190,6 +305,7 @@ def validate_tool(raw: Any, taken: set[str]) -> tuple[ToolSpec | None, list[str]
             description=description,
             action=action,
             data=dict(data) if data else {},
+            parameters=parameters,
             read_only=bool(read_only),
         ),
         [],

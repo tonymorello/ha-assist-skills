@@ -28,21 +28,21 @@ def keys_by_class() -> dict[str, tuple[set[str], set[str]]]:
     entry form). Neither is a list anyone maintains by hand.
     """
     source = (COMPONENT / "config_flow.py").read_text(encoding="utf-8")
+    starts = [(m.group(1), m.start()) for m in re.finditer(r"^class (\w+)", source, re.M)]
     found: dict[str, tuple[set[str], set[str]]] = {}
-    current = None
-    for line in source.splitlines():
-        match = re.match(r"class (\w+)", line)
-        if match:
-            current = match.group(1)
-            found.setdefault(current, (set(), set()))
-            continue
-        if current is None:
-            continue
-        errors, aborts = found[current]
-        errors |= set(re.findall(r'error\s*=\s*"([a-z_]+)"', line))
-        errors |= set(re.findall(r'errors=\{"base":\s*"([a-z_]+)"', line))
-        errors |= set(re.findall(r'_refuse\([^)]*?,\s*"([a-z_]+)"\s*\)', line))
-        aborts |= set(re.findall(r'async_abort\(reason="([a-z_]+)"', line))
+    for index, (class_name, start) in enumerate(starts):
+        end = starts[index + 1][1] if index + 1 < len(starts) else len(source)
+        # Collapsed so a refusal written across several lines is still one call.
+        chunk = " ".join(source[start:end].split())
+        errors = set(re.findall(r'error\s*=\s*"([a-z_]+)"', chunk))
+        errors |= set(re.findall(r'errors=\{"base":\s*"([a-z_]+)"', chunk))
+        errors |= set(
+            re.findall(r'_refuse(?:_with_reasons)?\([^()]{0,200}?,\s*"([a-z_]+)"', chunk)
+        )
+        # A registry check returns (key, text) and the caller shows the first.
+        errors |= set(re.findall(r'\(\s*"([a-z][a-z_]{5,})",\s*f?"', chunk))
+        aborts = set(re.findall(r'async_abort\(reason="([a-z_]+)"', chunk))
+        found[class_name] = (errors, aborts)
     return found
 
 
