@@ -198,6 +198,15 @@ The rules that keep it small, in the order they are enforced:
    row already grants is refused, and the message names the row that owns it. The
    assistant would be offered one tool either way; the friction points the author at
    the capability that exists instead of letting them fork it silently.
+   *Variants were considered and rejected* (Tony, 2026-12-18): two skills pinning the
+   same action to different values — `type=hourly` and `type=twice_daily`, say — would
+   need distinct names, because a tool is named after its action and a model cannot
+   route two functions that share one name (LiteLLM tolerates it — probed, HTTP 200 —
+   the OpenAI spec does not). The derived-name scheme (`…__hourly`) buys a second tool
+   for something the first tool already offers: leave that field open and the enum
+   carries both choices, with the procedure saying which to ask for. A pin means
+   *decided*; something the model is meant to choose is not a pin. Where two variants
+   genuinely differ in what they do, they are two scripts.
 2. **Skills reference, not re-grant.** A procedure says "call
    `weather__get_forecasts`"; one row owns the grant. The index lists the names, so
    the assistant knows what exists before it reads anything.
