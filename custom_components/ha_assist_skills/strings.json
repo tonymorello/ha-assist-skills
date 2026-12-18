@@ -96,6 +96,7 @@
         "name_required": "The skill needs a name — the assistant is shown it, and an identifier is derived from it.",
         "name_too_long": "That name is over 64 characters, too long to become an identifier. Name the skill briefly; the detail belongs in the procedure.",
         "skill_name_taken": "Another skill in that set already has this name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
+        "description_required": "The skill needs a description of when to use it. That sentence is what the assistant routes on, so without one the skill is never chosen.",
         "description_too_long": "That description is over 200 characters. It is shown to the assistant on every turn, so it stays a sentence about when to use the skill.",
         "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",
         "body_too_long": "That procedure is over 20000 characters. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",

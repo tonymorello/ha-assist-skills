@@ -76,9 +76,8 @@ _SET_SCHEMA = vol.Schema(
     }
 )
 
-# What a skill is stored as: the identifiers the assistant uses, alongside the
-# text it reads, plus the set it belongs to.
-_SKILL_KEYS = (CONF_SET, CONF_NAME, CONF_SLUG, CONF_DESCRIPTION, CONF_BODY)
+# The skill form writes its row from the validated skill, field by field — see
+# _write_skill. Nothing here enumerates the stored keys.
 
 
 def _set_choices(entry: Any) -> list[dict[str, str]]:
@@ -351,28 +350,38 @@ class SkillSubentryFlow(_RefusingFlow):
             self._taken_slugs(set_id, exclude_id),
         )
         if skill is None:
+            # The model names the field in its message; the dialog names the
+            # field with the human's own wording. The quoted field names are the
+            # seam between the two — match them exactly, not loosely, or a body
+            # error can be reported as a name error.
             text = " ".join(errors).lower()
             if "already a skill" in text:
                 error = "skill_name_taken"
             elif "too long to become a slug" in text:
                 error = "name_too_long"
-            elif "name" in text:
+            elif "'name' is required" in text:
                 error = "name_required"
-            elif "description is over" in text:
+            elif "'description' is required" in text:
+                error = "description_required"
+            elif "'description' is over" in text:
                 error = "description_too_long"
-            elif "body is required" in text:
+            elif "'body' is required" in text:
                 error = "body_required"
-            elif "body is over" in text:
+            elif "'body' is over" in text:
                 error = "body_too_long"
             else:
                 error = "skill_invalid"
             return self._refuse_with_reasons(step, schema, user_input, error, errors)
 
-        stored = {key: getattr(skill, key) for key in _SKILL_KEYS}
-        stored[CONF_SET] = set_id
-        # The title is the name: it is what the row shows and what the reader
-        # returns, so a row title and its name field cannot drift apart.
-        data = {key: stored[key] for key in _SKILL_KEYS if key != CONF_NAME}
+        # The row's data, written from the validated skill field by field.
+        # `name` is deliberately absent: the row title is the name (see below),
+        # and storing it twice is how the two would drift apart.
+        data = {
+            CONF_SET: set_id,
+            CONF_SLUG: skill.slug,
+            CONF_DESCRIPTION: skill.description,
+            CONF_BODY: skill.body,
+        }
         if exclude_id is None:
             return self.async_create_entry(title=skill.name, data=data)
         return self.async_update_and_abort(

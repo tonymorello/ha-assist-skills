@@ -138,17 +138,31 @@ binding, no `enabled` flag on the set (the API row is the switch).
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 68 tests:
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 79 tests:
 model validation and slug rules, gathering rows by set and the orphan/migration
 rules, index composition (bodies absent), reference resolution, render-on-read
 with a real `HomeAssistant`, the reader's error paths and its live reads after an
-edit or a move, registry add/remove/rename and slug collisions, the form schemas
-serialized exactly as core serializes them for the frontend, the template field
-accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the house-
-keeping against a recording config-entry stand-in, and a strings-completeness
-guard for both subentry types (every error and abort key has text, nothing
-unused, no angle brackets, every placeholder is one the flow supplies, and the
-limits stated in the messages are the limits the code enforces).
+edit or a move, registry add/remove/rename and slug collisions, the house-
+keeping against a recording config-entry stand-in, the flow steps driven directly
+(`test_flow_steps.py` — a subentry flow needs only `handler`, a `context`
+carrying `source` and a hass whose `config_entries.async_get_known_entry`
+resolves the entry), the form schemas serialized exactly as core serializes them
+for the frontend, the template field accepting markdown-with-Jinja and rejecting
+Jinja that cannot parse, and a strings-completeness guard for both subentry
+types (every error and abort key has text, nothing unused, no angle brackets,
+every placeholder is one the flow supplies, and the limits stated in the messages
+are the limits the code enforces).
+
+Fixed after the first live click-through on VM106, 2026-12-18 (HTTP
+`AttributeError: 'Skill' object has no attribute 'set'` when submitting the add-
+skill form): the row's data was built by iterating stored keys through
+`getattr` on the validated skill, and the set id is not one of the skill's
+fields. The data is now written field by field, and the step tests — which did
+not exist when this shipped — cover the add path, each missing field naming
+itself, uniqueness within a set, and an edit that moves a row. The error mapping
+that picks which message a refusal shows now matches the model's quoted field
+names exactly rather than loose words, and a missing description has its own
+message instead of the generic one.
 
 Checked on VM106 (the `homeassistant` VM on Britannia, pve01), 2026-12-18: the
 set's row appears in ha-local-openai's LLM
