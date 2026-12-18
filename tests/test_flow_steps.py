@@ -344,14 +344,16 @@ def test_the_writing_screen_names_what_was_picked(registry):
     picker's ids are not those names — `weather.get_forecasts` is offered as
     `weather__get_forecasts` — so the spelling is shown where it is needed."""
     result = asyncio.run(skill_flow(FakeEntry({})).async_step_user({"actions": PICKED}))
-    assert result["description_placeholders"]["names"] == "weather__get_forecasts"
+    assert result["description_placeholders"]["names"] == (
+        "Defined tool names:\n- weather__get_forecasts."
+    )
 
 
 def test_a_skill_with_no_picks_says_so_on_the_writing_screen(registry):
     """Naming an action that was never granted is the mistake a procedure makes
     silently; the empty case has to say so rather than print an empty list."""
     result = asyncio.run(skill_flow(FakeEntry({})).async_step_user({"actions": []}))
-    assert "grants no actions" in result["description_placeholders"]["names"]
+    assert result["description_placeholders"]["names"].startswith("Defined tool names: none")
 
 
 def test_a_refused_writing_step_still_names_the_picks(registry):
@@ -361,7 +363,9 @@ def test_a_refused_writing_step_still_names_the_picks(registry):
     asyncio.run(flow.async_step_user({"actions": PICKED}))
     result = asyncio.run(flow.async_step_details({**GOOD, CONF_BODY: "   "}))
     assert result["errors"] == {"base": "body_required"}
-    assert result["description_placeholders"]["names"] == "weather__get_forecasts"
+    assert result["description_placeholders"]["names"] == (
+        "Defined tool names:\n- weather__get_forecasts."
+    )
 
 
 def test_a_picked_action_is_stored_with_what_was_filled_in(registry):

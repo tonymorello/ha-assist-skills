@@ -126,9 +126,16 @@ The dialog asks for the picks **before** the text. A procedure names its capabil
 by the name the assistant is offered — `weather.get_forecasts` becomes
 `weather__get_forecasts` — and a name written before the pick is a tool nothing will
 ever offer. Neither step can correct that in the other's words, so the order is the
-fix, and the names the current picks produce are printed under the procedure field as
-its helper text: on every render of that screen, including a refused submit, and with
-a skill that grants nothing saying so rather than showing an empty list. The edit
+fix, and the names the current picks produce appear under the procedure field, as a list
+under its own heading — a list is scanned, a sentence about names is read:
+
+```
+Defined tool names:
+- weather__get_forecasts.
+```
+
+The block is shown on every render of that screen, including a refused submit, and a
+skill that grants nothing says so on one line rather than showing an empty list. The edit
 dialog opens on the picks as well; that first screen carries the skill's identifier,
 because it is the only thing there naming which skill is being edited.
 

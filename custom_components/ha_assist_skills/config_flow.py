@@ -82,11 +82,15 @@ _BUNDLE_SCHEMA = vol.Schema(
 # known before the author starts writing and printed under the procedure field.
 def _call_names(grants: list[Grant]) -> str:
     """The names the assistant will be offered, spelled as the author must write
-    them. A skill that grants nothing says so, because naming an unreachable
-    action in a procedure is the mistake this line exists to prevent."""
+    them, as a list under its own heading: a list is scanned, a sentence about
+    names is read. A skill that grants nothing says so on one line, because
+    naming an unreachable action in a procedure is the mistake this block exists
+    to prevent."""
     if not grants:
-        return "nothing — this skill grants no actions, so name only what the assistant can already reach"
-    return ", ".join(tool_name(grant.action) for grant in grants)
+        return "Defined tool names: none. Name only what the assistant can already reach."
+    return "Defined tool names:\n" + "\n".join(
+        f"- {tool_name(grant.action)}." for grant in grants
+    )
 _SKILL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): str,
