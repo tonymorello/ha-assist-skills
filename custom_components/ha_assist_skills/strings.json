@@ -56,7 +56,7 @@
           "data_description": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
-            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Names this skill may use: {names}. Templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."
+            "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Names this skill may use: {names}. A template over live state is rendered when the skill is read, never in the index. Up to 20000 characters."
           }
         }
       },

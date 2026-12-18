@@ -101,6 +101,32 @@ def test_the_form_fields_are_all_described():
     assert bundle_form["data"]["bundle_name"]
 
 
+def test_no_literal_braces_in_a_translation_value():
+    """`localize()` parses a translation string as an ICU message, so a literal
+    brace is read as an argument and the whole string renders as
+    "Translation error: MALFORMED_ARGUMENT" — which is what a Jinja example in
+    the procedure helper did (`{{ states(...) }}`), since `{ … }` looks like a
+    placeholder to the parser. Home Assistant's own strings contain no literal
+    braces; only the names the flow supplies may appear in braces."""
+    allowed = {"slug", "reasons", "granted_by", "names"}
+
+    def values(node, path=""):
+        if isinstance(node, str):
+            yield path, node
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                yield from values(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                yield from values(value, f"{path}[{index}]")
+
+    for path, text in values(strings()):
+        assert "{{" not in text and "}}" not in text, f"{path}: a literal brace"
+        for found in re.finditer(r"\{(\W[^{}]*|[^{}]+)\}", text):
+            name = found.group(1)
+            assert name in allowed, f"{path}: '{found.group(0)}' is not a placeholder the flow supplies"
+
+
 def test_field_helper_text_is_under_the_key_the_frontend_reads():
     """`show-dialog-sub-config-flow.ts` looks a field's helper up as
     `config_subentries.<type>.step.<step_id>.data_description.<field>` —

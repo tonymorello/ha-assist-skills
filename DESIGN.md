@@ -142,6 +142,14 @@ that nobody could see. There is no runtime validator for strings.json, so nothin
 when the key is wrong — hence a test that asserts the key name and that every labelled
 field has a helper.
 
+The same strings are parsed as **ICU messages** by `localize()`, so a literal brace is
+an argument and the whole string renders as "Translation error: MALFORMED_ARGUMENT".
+A Jinja example in the procedure helper (`{{ states('number.water_heater') }}`) did
+exactly that; the example is gone and the rule is stated in words instead. Home
+Assistant's own strings contain no literal braces — zero occurrences across every
+`strings.json` in the installed package — so a test now refuses any brace that is not
+one of the four names the flow supplies.
+
 What the author filled in while picking is kept, and it is a decision: that field,
 or that target, is removed from what the assistant may supply and the action is
 called with the author's value. Leaving a field out leaves it the assistant's, taken
