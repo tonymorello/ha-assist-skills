@@ -128,7 +128,11 @@ called with the author's value. Leaving a field out leaves it the assistant's, t
 from what the action documents. The rule is one thing in both directions — filled in
 means decided — and it is why the value cannot stay in the parameters: offering a
 field the call then overrides reads to the model as a choice it made. The description
-says what was decided instead, whether or not the action documents itself. A
+says what was decided instead, whether or not the action documents itself, and it
+says it in values, not in our representation: an entity id on its own (it carries
+its domain), a device/area/floor/label named by its kind, `exclude` as "everything
+except", a list of numbers kept bracketed because it is one value. A model repeats
+what it is shown, so a Python repr in a description can come back as a dict. A
 capability that needs several steps together, or a value that follows from state,
 is a script.
 

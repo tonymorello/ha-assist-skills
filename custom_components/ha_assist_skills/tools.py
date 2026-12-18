@@ -36,6 +36,7 @@ one tool instead of two namespaced copies (`helpers/llm.py:570`).
 
 from __future__ import annotations
 
+import json
 from typing import Any, override
 
 import probatio
@@ -44,12 +45,25 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector, service
 from homeassistant.helpers.llm import ActionTool, LLMContext, ToolInput, ToolResult
 
+from homeassistant.const import CONF_EXCLUDE, TargetKey
+
 from .const import DOMAIN
 from .model import Grant
 
 # The keys a target selector accepts in an entity filter. `supported_features` is
 # deliberately absent — see the module docstring.
 _TARGET_FILTER_KEYS = ("domain", "integration", "device_class")
+
+# How a pinned target reads to the model, in the order the keys are worth saying.
+# An entity id carries its own domain, so it needs no label; the rest are opaque
+# ids and do.
+_TARGET_WORDS = {
+    TargetKey.ENTITY_ID: None,
+    TargetKey.DEVICE_ID: "device",
+    TargetKey.AREA_ID: "area",
+    TargetKey.FLOOR_ID: "floor",
+    TargetKey.LABEL_ID: "label",
+}
 
 
 def _target_config(described: dict[str, Any] | None) -> dict[str, Any]:
@@ -136,18 +150,61 @@ def _parameters(described: dict[str, Any] | None, grant: Grant) -> probatio.Sche
     return probatio.Schema(schema)
 
 
-def _pinned_text(grant: Grant) -> str:
-    """What the skill already decided, so the model does not look for it.
+def _value_text(value: Any) -> str:
+    """A value as it reads, not as our interpreter prints it.
 
-    The values are written as the author left them: an entity id or an area id is
-    the thing the model needs to recognise, not a description of it.
+    A model choosing a call needs the identifier or the number; quotes and braces
+    are our representation, and a string that looks like a Python literal invites
+    it to reproduce the repr instead of the value.
     """
-    decided = [f"{field}={value!r}" for field, value in grant.data.items()]
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        # Ids read as a plain list; a list of numbers is one value (an rgb triple),
+        # so it keeps its brackets rather than becoming three loose ones.
+        if all(isinstance(item, str) for item in value):
+            return ", ".join(value)
+        return json.dumps(list(value))
+    if isinstance(value, dict):
+        return json.dumps(value)
+    return str(value)
+
+
+def _target_text(target: dict[str, Any]) -> str:
+    """What the action acts on, in the words the target means.
+
+    Entity ids carry their domain, so they need no label; devices, areas, floors
+    and labels are opaque ids and do. An excluded target is the house minus what
+    is listed — saying that is shorter than listing the alternative.
+    """
+    named = [
+        _value_text(target[key])
+        if word is None
+        else f"{word} {_value_text(target[key])}"
+        for key, word in _TARGET_WORDS.items()
+        if key in target
+    ]
+    if not named:
+        return _value_text(target)
+    if target.get(CONF_EXCLUDE):
+        return "everything except " + ", ".join(named)
+    return ", ".join(named)
+
+
+def _pinned_text(grant: Grant) -> str:
+    """What the skill already decided, so the model does not look for it."""
+    decided = [f"{field}={_value_text(value)}" for field, value in grant.data.items()]
     if grant.target:
-        decided.append(f"acts on {grant.target!r}")
+        decided.append(f"acts on {_target_text(grant.target)}")
     if not decided:
         return ""
-    return "Already decided by the skill, not yours to supply: " + ", ".join(decided) + "."
+    return (
+        "Already decided by the skill, not yours to supply: "
+        + ", ".join(decided)
+        + "."
+    )
 
 
 def _description(grant: Grant, described: dict[str, Any] | None) -> str:

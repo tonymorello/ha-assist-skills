@@ -203,7 +203,7 @@ def test_the_model_is_told_what_the_skill_decided():
 
         register(hass, schema=FORECASTS)
         bare = grant_tools(hass, [decided])[0]
-        assert "type='twice_daily'" in bare.description
+        assert "type=twice_daily" in bare.description
         assert "weather.khky" in bare.description
         return True
 
@@ -212,6 +212,54 @@ def test_the_model_is_told_what_the_skill_decided():
 
 def test_a_grant_with_nothing_filled_in_says_nothing_about_it():
     assert _pinned_text(GRANT) == ""
+
+
+def test_what_was_decided_is_written_as_the_value_not_our_repr():
+    """A model reproduces what it is shown. Shown a Python dict it may answer with
+    a dict; shown an entity id it answers with the entity id.
+    """
+    assert _pinned_text(
+        Grant("weather.get_forecasts", {}, {"entity_id": "weather.khky"})
+    ) == (
+        "Already decided by the skill, not yours to supply: acts on weather.khky."
+    )
+    assert _pinned_text(
+        Grant("weather.get_forecasts", {"type": "twice_daily"}, {"entity_id": "weather.khky"})
+    ) == (
+        "Already decided by the skill, not yours to supply: "
+        "type=twice_daily, acts on weather.khky."
+    )
+    assert "{" not in _pinned_text(
+        Grant("light.turn_on", {}, {"entity_id": ["light.a", "light.b"]})
+    )
+
+
+def test_a_target_is_stated_in_the_words_it_means():
+    """Devices, areas and floors are opaque ids and need their kind named; entity
+    ids carry their own domain and do not. An excluded target is the house minus
+    what is listed."""
+    assert _pinned_text(Grant("light.turn_on", {}, {"entity_id": "light.a"})) == (
+        "Already decided by the skill, not yours to supply: acts on light.a."
+    )
+    assert _pinned_text(
+        Grant("light.turn_on", {}, {"device_id": "abc123", "area_id": "kitchen"})
+    ) == (
+        "Already decided by the skill, not yours to supply: "
+        "acts on device abc123, area kitchen."
+    )
+    assert _pinned_text(
+        Grant("light.turn_on", {}, {"entity_id": "light.a", "exclude": True})
+    ) == (
+        "Already decided by the skill, not yours to supply: "
+        "acts on everything except light.a."
+    )
+
+
+def test_a_list_of_numbers_is_one_value():
+    """An rgb triple joined without brackets reads as three separate numbers."""
+    assert _pinned_text(Grant("light.turn_on", {"rgb_color": [255, 0, 0]})) == (
+        "Already decided by the skill, not yours to supply: rgb_color=[255, 0, 0]."
+    )
 
 
 def test_an_action_that_documents_itself_is_offered_with_that_text():
