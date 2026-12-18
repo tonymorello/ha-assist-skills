@@ -7,7 +7,7 @@
         "data": {
           "bundle_name": "Bundle name"
         },
-        "data_descriptions": {
+        "data_description": {
           "bundle_name": "Up to 64 characters. This is the name on the row in each assistant's LLM API settings, so make it say what the bundle is for — \"Kitchen help\", \"Weather\", \"Paper machine\"."
         }
       }
@@ -31,7 +31,7 @@
           "data": {
             "actions": "Actions this skill may call"
           },
-          "data_descriptions": {
+          "data_description": {
             "actions": "Every action Home Assistant knows, searchable by name or by target. Each action picked becomes a tool named after the action itself — `weather.get_forecasts` is offered as `weather__get_forecasts` — so write it the same way in the procedure. Fill in a target or a field when the answer should never vary; the assistant is then offered only what you left open. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead. A capability that needs several steps together is a script."
           }
         },
@@ -41,7 +41,7 @@
           "data": {
             "actions": "Actions this skill may call"
           },
-          "data_descriptions": {
+          "data_description": {
             "actions": "The actions this skill grants are shown as you left them. Removing one takes it out of what the assistant is offered on its next turn. At most 8 actions per skill, and no two skills in this bundle may grant the same action: the second names it in its procedure instead."
           }
         },
@@ -53,7 +53,7 @@
             "description": "When to use it",
             "body": "Procedure"
           },
-          "data_descriptions": {
+          "data_description": {
             "name": "Up to 64 characters. What the assistant calls it. A short identifier is derived from this name and is what the assistant passes to the reader.",
             "description": "One or two sentences, up to 200 characters: the situation this skill covers and what it answers from. This is the routing hint, and it is shown on every turn.",
             "body": "Markdown the assistant reads and follows, edited as a template: the editor completes entity ids and checks the Jinja as you type. Names this skill may use: {names}. Templates like {{ states('number.water_heater') }} are rendered when the skill is read, never in the index. Up to 20000 characters."

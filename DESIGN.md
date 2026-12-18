@@ -132,6 +132,16 @@ a skill that grants nothing saying so rather than showing an empty list. The edi
 dialog opens on the picks as well; that first screen carries the skill's identifier,
 because it is the only thing there naming which skill is being edited.
 
+A field's helper text is read by the frontend as
+`config_subentries.<type>.step.<step_id>.**data_description**.<field>` — singular
+(`show-dialog-sub-config-flow.ts::renderShowFormStepFieldHelper`), with the step's
+`description_placeholders` substituted, and the template selector renders it below the
+editor (`ha-selector-template.ts`). The plural key parses, is never read, and the field
+simply has no helper: that is why this integration shipped guidance on three screens
+that nobody could see. There is no runtime validator for strings.json, so nothing fails
+when the key is wrong — hence a test that asserts the key name and that every labelled
+field has a helper.
+
 What the author filled in while picking is kept, and it is a decision: that field,
 or that target, is removed from what the assistant may supply and the action is
 called with the author's value. Leaving a field out leaves it the assistant's, taken
@@ -387,23 +397,25 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-179 tests pass locally; the flow steps are driven directly, including the swapped
-order and the reference line under the procedure field.
+180 tests pass locally; the flow steps are driven directly, including the swapped
+order and the reference line under the procedure field, and the strings guard now
+asserts the key the frontend actually reads.
 
 Verified live: the index an assistant receives from the real row, and the tool
 payload built against a real Home Assistant (`weather__get_forecasts`, its `type`
 enum, the pinned target stated as a value). Nothing is unverified by those.
 
 Unverified, in order of importance:
-- the swapped dialog has not been driven in the live UI since the change — the
-  steps are exercised in tests against core's flow machinery, not in a browser;
+- the swapped dialog HAS been driven in the live UI (Tony, 2026-12-18: the screens
+  swapped correctly), but the helper text was not visible until the key was fixed —
+  so the reference line itself is still unconfirmed in a browser;
 - no granted action has been called in a conversation yet, so the pinned target
   has never been exercised by a model's choice;
 - whether a synthesised description is enough for a real model to pick the right
   action (only 88 of 423 registry entries carry prose);
 - `read_only` for a grant-only tool, which has no author to ask.
 
-Deployed to VM106 as 0.5.5, hash-verified file for file. Stored rows are untouched
+Deployed to VM106 as 0.5.6, hash-verified file for file. Stored rows are untouched
 by the reordered dialog: nothing in a row says which order wrote it, and the edit
 prefills both screens from what is stored.
 

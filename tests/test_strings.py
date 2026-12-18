@@ -91,12 +91,39 @@ def test_the_form_fields_are_all_described():
         assert form["title"], f"skill/{step}"
         assert form["data"], f"skill/{step}"
         assert all(label.strip() for label in form["data"].values()), f"skill/{step}"
-        assert form.get("data_descriptions"), f"skill/{step}"
+        assert form.get("data_description"), f"skill/{step}"
+        for field in form["data"]:
+            assert form["data_description"][field].strip(), f"skill/{step}: {field}"
 
     bundle_form = strings()["config"]["step"]["user"]
     assert bundle_form["title"]
     assert bundle_form["description"]
     assert bundle_form["data"]["bundle_name"]
+
+
+def test_field_helper_text_is_under_the_key_the_frontend_reads():
+    """`show-dialog-sub-config-flow.ts` looks a field's helper up as
+    `config_subentries.<type>.step.<step_id>.data_description.<field>` —
+    singular. The plural key parses, renders nothing, and every field silently
+    loses its guidance, which is exactly what happened to this integration's
+    procedure helper until 0.5.6."""
+    doc = strings()
+    raw = json.dumps(doc)
+    assert "data_descriptions" not in raw, "the frontend never reads the plural key"
+
+    def steps(node, path=""):
+        if isinstance(node, dict):
+            if path.endswith(".step"):
+                for step_id, step in node.items():
+                    yield f"{path}.{step_id}", step
+            for key, value in node.items():
+                yield from steps(value, f"{path}.{key}")
+
+    for path, step in steps(doc):
+        named = step.get("data") or {}
+        helpers = step.get("data_description") or {}
+        for field in named:
+            assert field in helpers, f"{path}: field '{field}' has a label and no helper text"
 
 
 def test_english_matches_the_source_strings():
