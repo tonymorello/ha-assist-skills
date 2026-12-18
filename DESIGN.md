@@ -51,8 +51,22 @@ Verified against core 2026.12:
   (not `input_schema`), `ToolInput.tool_args` (not `tool_input`), and
   `ToolAnnotations` defaults are the *unsafe* case, so they are declared.
 - There is **no YAML selector** in 2026.12; the script/automation YAML editor is
-  dedicated frontend. The authoring form is separate fields with a
-  `TextSelector(multiline=True)` body.
+  dedicated frontend. The body is edited with `TemplateSelector()` — the only
+  field in the flow system whose editor completes entity ids and checks the Jinja
+  while typing (bayesian, template and history_stats use it in their own flows).
+  Its validation is `cv.template`, which needs a hass in the running context, so
+  a flow step validates it fine and a bare synchronous schema call cannot. It
+  also strips around the body (`Template.template = template.strip()`): inner
+  blank lines survive, surrounding ones do not. A malformed template fails the
+  form server-side as `InvalidData` ("Schema validation failed") — the editor
+  catches it while typing, so that path is a fallback, not the normal one.
+- `async_show_menu` works in a subentry flow (bayesian's `async_step_user` uses
+  it to choose an observation type), and an integration may expose **several
+  subentry types**, each getting its own "Add …" button on the integration page
+  (mta: subway + bus; geocaching: code + tracked cache). Each subentry has
+  `config_entries/subentries/update` and `/delete` commands, so per-item edit and
+  delete are native; the row shows the subentry title, and rows are listed per
+  entry without grouping by type.
 
 ## Why the index/reader split
 
@@ -87,8 +101,16 @@ read path changes — `model.parse_set` is already the only reader.
   skill follows its new slug.
 - **B3 — the per-set API.** Done. Index prompt, one reader tool, render-on-read,
   registry that re-syncs on add/remove/rename and does nothing on content edits.
-- **B4 — deploy one real set through Janet.** Pending: one set pointing at native
-  scripts and entities, enabled on Janet, and proven end to end.
+- **B4 — deploy one real set through Janet.** Done on Britannia, 2026-12-18: a
+  "Weather" set with one skill ("Weather today"), enabled on Janet. A voice turn
+  ("How's the forecast looking for tomorrow?") produced
+  `skills_read {skill: weather-today}` → the body rendered with live data
+  (`sun.sun` = above_horizon, next setting 22:13) → she then called
+  `homeassistant__GetLiveContext` naming the weather entity the skill pointed at.
+  The index reached the prompt, the read happened on demand, and the render was
+  real. What she did next was hers, not ours: she answered from the prior turn's
+  current conditions rather than fetching tomorrow's forecast — steering, not a
+  defect in the mechanism.
 - **B5 — agents authoring skills, and a review surface.** Deferred until B4 shows
   what agents actually want to write.
 
@@ -98,25 +120,38 @@ binding, no `enabled` flag on the set (the API row is the switch).
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 40 tests:
+`tests/` run against core 2026.12 in the ha-assist-memory venv — 50 tests:
 model validation and slug rules, loud-per-skill parsing, index composition (bodies
 absent), reference resolution, render-on-read with a real `HomeAssistant`, the
-reader's error paths, registry add/remove/rename and slug collisions, and the
-form schemas serialized exactly as core serializes them for the frontend.
+reader's error paths, registry add/remove/rename and slug collisions, the form
+schemas serialized exactly as core serializes them for the frontend, the template
+field accepting markdown-with-Jinja and rejecting Jinja that cannot parse, and a
+strings-completeness guard (every error and abort key has text, nothing unused,
+no angle brackets, every placeholder is one the flow supplies).
 
-What only Britannia can prove, to be checked at B4:
-1. "Skills: <set>" rows appear in ha-local-openai's LLM API multi-select, and an
-   unchecked set contributes nothing.
-2. The subentry dialogs render and behave (the codec test proves serializability,
-   not the UI).
-3. Jinja in a body renders against real entities, and a broken body reports as a
-   human-fixable error rather than poisoning the turn.
-4. Renaming a set leaves the old row gone and the new one selectable.
+Checked on Britannia, 2026-12-18: the set's row appears in ha-local-openai's LLM
+API multi-select and Janet used it; the subentry dialogs rendered and were used to
+create the set and its skill; a body with Jinja rendered against real state.
+
+Still unproven:
+1. A body that cannot render (a template error at read time) reporting as a
+   human-fixable message rather than poisoning the turn.
+2. Renaming a set leaving the old row gone and the new one selectable.
+3. Whether the template field's editor completes entity ids in a flow dialog
+   (core uses the selector in other integrations' flows; our own dialog is
+   unconfirmed).
 
 `manifest.json` requires 2026.12.0 and `single_config_entry`. No runtime deps.
 
 ## Status
 
-Built locally (B1–B3), tested locally, not deployed. Git initialized with the
-superseded v0.1 scaffold as its first commit; no remote and no push yet —
-Gitea is Tony's call.
+Deployed to Britannia and proven end to end through Janet (B1–B4). Tests pass
+locally; no runtime code has been exercised on a live instance beyond that one
+set. Git has no remote and nothing is pushed — Gitea is Tony's call.
+
+Open design question, raised after the first live run: the management flow routes
+through the set's reconfigure dialog (a chooser, then one form per action). Two
+better shapes are available and both are used by core integrations — a menu in
+place of the dropdown, or each skill as its own subentry type so add/edit/delete
+are rows in the integration page. See the verified section above; the choice is
+Tony's, and the second one changes storage and the registry's read path.

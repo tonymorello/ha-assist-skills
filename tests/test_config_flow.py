@@ -13,13 +13,11 @@ needs the real config-entry machinery; it is exercised on Britannia.
 
 from __future__ import annotations
 
-import asyncio
-
 import probatio
 import pytest
 import voluptuous as vol
 
-from conftest import skill_dict
+from conftest import skill_dict, with_hass
 
 from homeassistant.helpers import config_validation as cv
 
@@ -74,16 +72,15 @@ def test_the_skill_form_edits_the_body_as_a_template():
 
 
 def validate_through_the_field(schema, value):
-    """Validate like a flow step does: inside the event loop.
+    """Validate like a flow step does: with a hass in the running context.
 
-    probatio refuses to run a selector's validation outside a loop, so a plain
-    synchronous schema call is not the same thing the dialog does.
+    ``cv.template`` (what the template field runs) refuses to validate without
+    one, so a bare synchronous schema call is not the same thing the dialog does.
     """
-
-    async def run():
+    async def _validate(hass):
         return schema(value)
 
-    return asyncio.run(run())
+    return with_hass(_validate)
 
 
 def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
@@ -96,7 +93,11 @@ def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
     result = validate_through_the_field(
         _SKILL_SCHEMA, {"name": "N", "description": "d", "body": body}
     )
-    assert result["body"] == body
+    # What comes back is the template's own text: Home Assistant's Template
+    # strips around it (helpers/template/__init__.py), so a procedure keeps its
+    # inner blank lines and loses surrounding ones. Content survives; padding
+    # never mattered.
+    assert result["body"] == body.strip()
 
 
 def test_the_body_field_refuses_jinja_that_cannot_parse():

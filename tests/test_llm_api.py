@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import FakeEntry, make_set, skill_dict
+from conftest import FakeEntry, make_set, skill_dict, with_hass
 
 from homeassistant.helpers import llm
 
@@ -43,21 +43,6 @@ def context(assistant: str = "local_openai_compatible") -> llm.LLMContext:
         assistant=assistant,
         device_id=None,
     )
-
-
-def with_hass(coro_fn):
-    """Run an async check against a real Home Assistant instance."""
-    import homeassistant.core as core
-
-    async def run():
-        with tempfile.TemporaryDirectory() as tmp:
-            hass = core.HomeAssistant(Path(tmp))
-            try:
-                return await coro_fn(hass)
-            finally:
-                await hass.async_stop()
-
-    return asyncio.run(run())
 
 
 # --- the set as an API -------------------------------------------------------

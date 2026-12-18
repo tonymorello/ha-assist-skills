@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,26 @@ from ha_assist_skills.const import (  # noqa: E402
     CONF_SLUG,
     SUBENTRY_TYPE_SET,
 )
+
+
+def with_hass(coro_fn):
+    """Run an async check against a real HomeAssistant instance.
+
+    Template validation needs a hass in the running context (``cv.template``
+    refuses without one), so anything touching the template selector or rendering
+    gets the real object rather than a stand-in.
+    """
+    import homeassistant.core as core
+
+    async def run():
+        with tempfile.TemporaryDirectory() as tmp:
+            hass = core.HomeAssistant(Path(tmp))
+            try:
+                return await coro_fn(hass)
+            finally:
+                await hass.async_stop()
+
+    return asyncio.run(run())
 
 
 @dataclass
