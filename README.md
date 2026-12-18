@@ -30,7 +30,8 @@ script into a tool.
 
 Two shapes, deliberately unlike each other. A skill's identifier is kebab-case,
 derived from its name by Home Assistant's own slugify — `Weather Forecast Ops` becomes
-`weather-forecast-ops` — and it does not change once the skill exists. A granted
+`weather-forecast-ops` — and it follows a rename through the edit dialog, so the
+identifier the index prints is always the current one. A granted
 action keeps the action's name with core's separator — `weather.get_forecasts` is
 offered as `weather__get_forecasts`. Hyphens mean a procedure you read; underscores
 mean an action you call. In the prompt a grant is listed under the skill that grants
@@ -89,9 +90,8 @@ tests/           runs against core 2026.12
 ## Status
 
 Deployed on Home Assistant 2026.12 and proven end to end through a voice
-assistant: the index reached the prompt, a skill was read on demand, and its
-Jinja rendered against live state. Grants are covered by the test suite against a
-real Home Assistant — the wire format a provider sends, the target passed through,
-a response asked for only where the action can answer — but no granted action has
-been called in a live conversation yet. See `DESIGN.md` for the design, what has
-been verified against core, and what still needs a live click-through.
+assistant: the index reached the prompt, a skill was read on demand, its Jinja
+rendered against live state, and a granted action was called in a live turn —
+`weather__get_forecasts` answered from the entity the author pinned, with the
+model supplying only the field it chose. See `DESIGN.md` for the design, what
+has been verified against core, and what is still unproven.

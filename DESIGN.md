@@ -69,9 +69,16 @@ Verified against core 2026.12:
   as rows there. This is the toggle.
 - Platform `llm_tools` attach to whichever core API is enabled, so they cannot be
   toggled per bundle. Per-bundle granularity requires per-bundle APIs.
-- Tools must be prefixed `{domain}__` and set `integration`; `Tool.parameters`
-  (not `input_schema`), `ToolInput.tool_args` (not `tool_input`), and
-  `ToolAnnotations` defaults are the *unsafe* case, so they are declared.
+- Tools set `integration`, or core files a repair issue
+  (`components/llm/__init__.py::_async_report_tool_issues`). The `{domain}__`
+  prefix is core's convention and what `ActionTool` grants inherit; core does not
+  enforce it — across merged APIs a colliding tool name becomes `NamespacedTool`,
+  and a name still colliding raises `ValueError: Merged tool names must be unique`
+  (`helpers/llm.py:583`). The reader is plain `skills_read` by design: the index
+  omits its name so that resolution handles a multi-bundle prompt.
+  `Tool.parameters` (not `input_schema`), `ToolInput.tool_args` (not
+  `tool_input`), and `ToolAnnotations` defaults are the *unsafe* case, so they
+  are declared.
 - There is **no YAML selector** in 2026.12; the script/automation YAML editor is
   dedicated frontend. The body is edited with `TemplateSelector()` — the only
   field in the flow system whose editor completes entity ids and checks the Jinja
@@ -336,7 +343,7 @@ correct it.
 
 ## Verification
 
-`tests/` run against core 2026.12 in the ha-assist-memory venv — 141 tests: model
+- `tests/` run against core 2026.12 in the ha-assist-memory venv — 181 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
 (bodies absent, and the capability note only when a skill declares one), reference
 resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
@@ -409,19 +416,16 @@ Still unproven:
 2. Whether the template field's editor completes entity ids in a subentry dialog
    (core uses the selector in other integrations' flows; our own dialog is
    unconfirmed).
-3. The bundle's row appearing in ha-local-openai's LLM API multi-select under its
-   entry title, after this flattening. (It appeared for the per-set API before.)
-4. The brand icon rendering after a restart — the files are in the path core
+3. The brand icon rendering after a restart — the files are in the path core
    reads, and nothing has observed it yet.
-5. A granted action in a live turn: the picker offering `weather.get_forecasts`,
-   the tool appearing in the model's tool list under that name, and Janet using it
-   to answer a forecast question instead of reading entity state. This is the whole
-   point of the feature and nothing has exercised it yet.
-6. Whether a synthesised description is enough for a model to pick the right action
-   (it is assembled from the schema where the registry is silent — the wire format
-   is tested, the model's choice is not).
-7. Two bundles as two entries, end to end, including the id suffix on a title
+4. Two bundles as two entries, end to end, including the id suffix on a title
    collision.
+
+Resolved by the live run recorded in Status below: the bundle's row appearing in
+ha-local-openai's LLM API multi-select after the flattening (it was ticked on
+Janet as `ha_assist_skills_assist-skills`), a granted action in a live turn, and
+a synthesised description being enough for a model to pick the action and the
+right enum value.
 
 `manifest.json` requires 2026.12.0; `single_config_entry` was removed with the
 set layer, since two bundles are two entries. No runtime deps.
