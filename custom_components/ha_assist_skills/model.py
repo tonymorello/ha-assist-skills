@@ -24,7 +24,7 @@ and skipped; the rest of the bundle still loads.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -120,6 +120,19 @@ def is_action(value: str) -> bool:
     id and nothing else, so this is the whole of what we decide about it here.
     """
     return bool(_ACTION_RE.fullmatch(value.strip()))
+
+
+def action_configs(ids: Iterable[str]) -> list[dict[str, str]]:
+    """Grant ids in the shape Home Assistant's own action editor writes.
+
+    The capability step hands the picker back what a row already grants, so it has
+    to be the picker's own shape rather than the ids: the editor takes a sequence
+    of script actions, each naming its action with an ``action`` key
+    (``helpers/service.py`` reads that key when it prepares a call). A bare string
+    is nothing the editor recognises, so an edit would open on an empty list and
+    the grants a skill already has would look as though they had been lost.
+    """
+    return [{"action": action} for action in ids]
 
 
 def action_ids_of_row(raw: Any) -> list[str]:

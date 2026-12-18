@@ -56,6 +56,7 @@ from .const import (
     SUBENTRY_TYPE_SKILL,
 )
 from .model import (
+    action_configs,
     action_owners,
     skill_record,
     stored_slug,
@@ -340,12 +341,14 @@ class SkillSubentryFlow(_RefusingFlow):
         step = "capabilities"
 
         if user_input is None:
-            # An edit starts from what the row already grants, so the picker shows
-            # the current list rather than an empty one.
+            # An edit starts from what the row already grants, in the shape the
+            # editor itself writes: passing the ids would open the picker on an
+            # empty list, and the skill's grants would look as though they had
+            # gone missing.
             return self.async_show_form(
                 step_id=step,
                 data_schema=self.add_suggested_values_to_schema(
-                    _CAPABILITY_SCHEMA, {"actions": self._granted}
+                    _CAPABILITY_SCHEMA, {"actions": action_configs(self._granted)}
                 ),
             )
 

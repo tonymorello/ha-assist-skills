@@ -125,6 +125,14 @@ vary belongs in a script. Nothing is typed about a capability: no name, no
 description, no parameter list, and therefore nothing to keep in sync when an
 integration changes its action.
 
+An edit hands the picker back what the row already grants, in the picker's own
+shape — a sequence of script actions, each naming itself with an `action` key, the
+key core reads when it prepares a call (`helpers/service.py:275`). Storing ids is
+ours; showing them is the editor's, and `model.action_configs` is the seam between
+the two. Passing bare ids opens it on an empty list: the dialog shows no grants and
+no way to add one, while the row still holds them — the first edit of a granted
+skill would then take the grants away. That is why the round trip has a test.
+
 The tool is built when the assistant is asked, from the same cache
 `helpers/llm.py:789-848` reads (`async_get_cached_service_description`): the
 action's fields with the selectors it declares, its target constraints, and whether

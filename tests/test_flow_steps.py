@@ -25,6 +25,7 @@ from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 from ha_assist_skills import config_flow as flow_module
 
 from ha_assist_skills.config_flow import AssistSkillsConfigFlow, SkillSubentryFlow
+from ha_assist_skills.model import validate_actions
 from ha_assist_skills.const import (
     CONF_BODY,
     CONF_DESCRIPTION,
@@ -393,6 +394,13 @@ def test_editing_a_row_is_not_a_collision_with_itself(registry):
 
 
 def test_an_edit_starts_from_the_stored_grants(registry):
+    """The picker is handed its own shape, not our ids.
+
+    `ha-selector-action` renders a sequence of script actions (each naming the
+    action with an `action` key), so a bare string opens it on an empty list: the
+    row would still hold its grants while the dialog showed none — and an edit
+    that submitted what it showed would take them away.
+    """
     entry = FakeEntry({"k1": make_skill("k1", "Weather Today", actions=["weather.get_forecasts"])})
 
     async def run():
@@ -401,7 +409,31 @@ def test_an_edit_starts_from_the_stored_grants(registry):
         return await flow.async_step_capabilities(None)
 
     result = asyncio.run(run())
-    assert prefill_of(result)["actions"] == ["weather.get_forecasts"]
+    assert prefill_of(result)["actions"] == [{"action": "weather.get_forecasts"}]
+
+
+def test_the_picker_shape_survives_the_round_trip(registry):
+    """What the dialog prefills is what the picker submits, and what we store."""
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", actions=["weather.get_forecasts"])})
+
+    async def run():
+        flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+        await flow.async_step_reconfigure(GOOD)
+        shown = prefill_of(await flow.async_step_capabilities(None))["actions"]
+        assert validate_actions(shown, {})[0] == ["weather.get_forecasts"]
+        # The editor adds a second action to what it was shown, fields and all.
+        picked = [
+            {"action": "weather.get_forecasts"},
+            {"action": "light.turn_on", "data": {"brightness": 40}},
+        ]
+        return await flow.async_step_capabilities({"actions": picked})
+
+    result = asyncio.run(run())
+    assert result["type"] == "abort"
+    assert entry.subentries["k1"].data[CONF_ACTIONS] == [
+        "weather.get_forecasts",
+        "light.turn_on",
+    ]
 
 
 def test_an_edit_that_removes_every_grant_takes_the_stored_list_with_it(registry):

@@ -31,6 +31,7 @@ from ha_assist_skills.const import (
 )
 from ha_assist_skills.model import (
     action_ids_of_row,
+    action_configs,
     action_owners,
     all_actions,
     find_skill,
@@ -569,6 +570,19 @@ def test_a_row_written_by_the_previous_shape_loses_its_declaration():
     plan = plan_migration(_Entry([legacy, make_skill("k2", "Clean")]))
     assert plan.strip == ["k1"]
     assert set(dict(legacy.data)) == {"slug", "description", "body", CONF_TOOLS_LEGACY}
+
+
+def test_a_grant_is_handed_to_the_picker_in_the_pickers_own_shape():
+    """`ha-selector-action` renders script actions, so a bare id shows nothing.
+
+    This is the shape an edit hands back: getting it wrong opens the dialog on an
+    empty list while the row still holds its grants.
+    """
+    assert action_configs([WEATHER_ACTION, "light.turn_on"]) == [
+        {"action": WEATHER_ACTION},
+        {"action": "light.turn_on"},
+    ]
+    assert action_configs([]) == []
 
 
 if __name__ == "__main__":  # pragma: no cover
