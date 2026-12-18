@@ -16,7 +16,7 @@ actually come from here.
 1. Add the integration once, then add skill sets from its page.
 2. Add skills inside a set: a name, when to use it, and the procedure.
 3. Enable a set **in the assistant's own LLM API settings**, as
-   "Skills: &lt;set&gt;". Unchecked, nothing from it reaches that assistant.
+   "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 
 Only the set's index — names and descriptions — is in every prompt. A procedure
 is read when the assistant decides the skill applies, and is rendered then, so a

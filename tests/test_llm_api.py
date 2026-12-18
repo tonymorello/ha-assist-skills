@@ -14,10 +14,9 @@ from types import SimpleNamespace
 
 from conftest import FakeEntry, make_set, skill_dict
 
-from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import llm
 
-from ha_assist_skills.llm_api import ReadSkillTool, SetAPI, SetRegistry, api_id_for
+from ha_assist_skills.llm_api import SetAPI, SetRegistry, api_id_for
 
 
 class StubHass:

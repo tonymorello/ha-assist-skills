@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Assist Skills",
-        "description": "Procedural knowledge for conversation assistants. After adding this integration, click \"Add skill set\" to name a set and describe what it is for, then add skills inside it: a name, a short description the assistant routes on, and a procedure it reads when a task matches. Each set is offered separately in an assistant's OWN LLM API settings as \"Skills: <set>\" — select it there to give that assistant the set. Only the index of names and descriptions is in every prompt; a procedure is read when the assistant uses it, so skills cost nothing until they are needed. Skills describe how to do something and name the actions Home Assistant already performs; nothing here runs on its own.",
+        "description": "Procedural knowledge for conversation assistants. After adding this integration, click \"Add skill set\" to name a set and describe what it is for, then add skills inside it: a name, a short description the assistant routes on, and a procedure it reads when a task matches. Each set is offered separately in an assistant's OWN LLM API settings as \"Skills: Kitchen\" — select it there to give that assistant the set. Only the index of names and descriptions is in every prompt; a procedure is read when the assistant uses it, so skills cost nothing until they are needed. Skills describe how to do something and name the actions Home Assistant already performs; nothing here runs on its own.",
         "data": {}
       }
     },
@@ -21,7 +21,7 @@
       "step": {
         "user": {
           "title": "Add skill set",
-          "description": "A skill set is a group of procedures one assistant can be given — the weather, the household's routines, how to answer questions about the paper machine. Name it for what it covers. The description is optional and is shown to the assistant wherever this set is named, so it can tell whether to look here; one sentence is enough. After creating the set, add skills inside it and select \"Skills: <set>\" in the assistant's LLM API settings to enable it.",
+          "description": "A skill set is a group of procedures one assistant can be given — the weather, the household's routines, how to answer questions about the paper machine. Name it for what it covers. The description is optional and is shown to the assistant wherever this set is named, so it can tell whether to look here; one sentence is enough. After creating the set, add skills inside it and select \"Skills: Kitchen\" in the assistant's LLM API settings to enable it.",
           "data": {
             "set_name": "Skill set name",
             "description": "What this set covers"
@@ -59,8 +59,8 @@
           }
         },
         "skill_form": {
-          "title": "Edit the skill {slug}",
-          "description": "Change the name, the routing description, or the procedure. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn. Nothing else in this set is affected.",
+          "title": "Edit a skill",
+          "description": "You are editing {slug}. Change the name, the routing description, or the procedure. The identifier follows the name, so renaming a skill changes what the assistant calls it; the assistant sees the index on its next turn. Nothing else in this set is affected.",
           "data": {
             "name": "Skill name",
             "description": "When to use it",

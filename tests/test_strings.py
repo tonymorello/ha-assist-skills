@@ -82,3 +82,19 @@ def test_the_form_fields_are_all_described():
         assert form["title"], step
         assert form["data"], step
         assert all(label.strip() for label in form["data"].values()), step
+
+
+def test_no_angle_brackets_anywhere_in_the_strings():
+    """Home Assistant's string validator rejects unclosed HTML tags."""
+    raw = (COMPONENT / "strings.json").read_text(encoding="utf-8")
+    assert "<" not in raw, "a tag in a translation string can fail the component load"
+
+
+def test_placeholders_are_the_ones_the_flow_supplies():
+    """A placeholder nothing fills shows up as braces in the dialog."""
+    raw = json.dumps(strings()["config_subentries"]["skill_set"])
+    used = set(re.findall(r"\{(\w+)\}", raw))
+    assert used == {"slug", "reasons"}
+    source = (COMPONENT / "config_flow.py").read_text(encoding="utf-8")
+    for name in used:
+        assert f'"{name}"' in source, f"{name} is asked for but never supplied"

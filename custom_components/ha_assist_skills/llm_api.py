@@ -27,7 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import config_validation as cv, llm
 
-from .const import CONF_DESCRIPTION, DOMAIN, SUBENTRY_TYPE_SET
+from .const import DOMAIN, SUBENTRY_TYPE_SET
 from .model import (
     SkillSet,
     find_skill,
