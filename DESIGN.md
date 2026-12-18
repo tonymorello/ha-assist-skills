@@ -150,6 +150,13 @@ Assistant's own strings contain no literal braces — zero occurrences across ev
 `strings.json` in the installed package — so a test now refuses any brace that is not
 one of the four names the flow supplies.
 
+**Dialog text is one or two sentences** (Tony, 2026-12-18: "they take up half the
+space and no one is going to read them"). A step description says what the screen is
+for and nothing else; a field helper states only the limit and the one fact that
+changes what you type. The reasoning behind a rule lives here, not in the dialog. The
+limits themselves stay stated — a strings test requires `64 characters`,
+`200 characters`, `20000 characters` and `8 actions` to appear somewhere.
+
 What the author filled in while picking is kept, and it is a decision: that field,
 or that target, is removed from what the assistant may supply and the action is
 called with the author's value. Leaving a field out leaves it the assistant's, taken
