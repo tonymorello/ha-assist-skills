@@ -88,6 +88,9 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # selector alone discriminates.
     assert "::slotted" not in source
     assert "data-gsn-style" in source
+    # Section descriptions are plain text (lit interpolation, not markdown),
+    # so the \n\n paragraph breaks need white-space: pre-wrap to render.
+    assert "p { white-space: pre-wrap; }" in source
     assert "MutationObserver" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:

@@ -41,7 +41,7 @@
           "sections": {
             "capabilities": {
               "name": "Grant tool usage",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: `weather.get_forecasts` becomes `weather__get_forecasts`.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
               "data": {
                 "actions": "Tools"
               }
@@ -64,7 +64,7 @@
           "sections": {
             "capabilities": {
               "name": "Grant tool usage",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: `weather.get_forecasts` becomes `weather__get_forecasts`.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
               "data": {
                 "actions": "Tools"
               }

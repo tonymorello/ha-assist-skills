@@ -88,6 +88,10 @@
   const GSN_STYLE = [
     "ha-automation-action-row { text-transform: lowercase; }",
     'h3[slot="header"] { text-transform: lowercase; }',
+    // Section descriptions are interpolated as plain text by
+    // ha-form-expandable (html`<p>${description}</p>`), so paragraph breaks
+    // written as \n\n in strings.json collapse without this.
+    "p { white-space: pre-wrap; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {
