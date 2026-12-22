@@ -192,9 +192,9 @@ def test_placeholders_are_the_ones_the_flow_supplies():
 
     raw = json.dumps(strings()["config_subentries"])
     used = set(re.findall(r"\{(\w+)\}", raw))
-    # `names` is the reference line under the procedure: what the picks become as
-    # callable names, supplied whenever that screen is shown.
-    assert used == {"slug", "reasons", "granted_by", "names"}, f"the row strings ask for {sorted(used)}"
+    # `names` (the removed reference line under the procedure) must not come
+    # back: an unfilled placeholder shows braces in the dialog.
+    assert used == {"slug", "reasons", "granted_by"}, f"the row strings ask for {sorted(used)}"
     for name in used:
         assert f'"{name}"' in source, f"{name} is asked for but never supplied"
 

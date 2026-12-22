@@ -226,12 +226,11 @@ def test_an_edit_opens_on_the_whole_skill(registry):
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
 
     shown = asyncio.run(flow.async_step_reconfigure(None))
-    # The merged form names which skill is being edited, and prints the names
-    # the row already grants as the reference the edit writes against.
+    # The merged form names which skill is being edited. The tool-name list
+    # under the procedure was removed as redundant — the box and the namer
+    # show the names — so the form must not carry one.
     assert shown["description_placeholders"]["slug"] == "weather-today"
-    assert shown["description_placeholders"]["names"] == (
-        "Defined tool names:\n- weather__get_forecasts."
-    )
+    assert "names" not in shown["description_placeholders"]
     # Core sets a prefill as `suggested_value` in the marker's description
     # (data_entry_flow.add_suggested_values_to_schema), not as a default.
     assert prefill_of(shown) == {
@@ -350,29 +349,24 @@ def test_the_box_is_closed(registry):
     assert box.options["collapsed"] is True
 
 
-def test_nothing_picked_yet_states_the_naming_rule(registry):
-    """Naming an action that was never granted is the mistake a procedure makes
-    silently; with nothing picked the reference line states the rule rather than
-    print an empty list."""
+def test_the_form_carries_no_tool_name_list(registry):
+    """The list of defined tool names under the procedure was removed as
+    redundant: the grant box shows the rows and the namer stamps their names.
+    The form must stop offering the placeholder entirely."""
     result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
-    names = result["description_placeholders"]["names"]
-    assert names.startswith("Defined tool names: none yet")
-    assert "weather__get_forecasts" in names
+    assert "names" not in result["description_placeholders"]
 
 
-def test_a_refused_submit_names_the_picks(registry):
-    """The reference line is there to be read while writing, so a refused submit
-    must not take it away with the rest of the form: the picks it was given are
-    shown under their tool names."""
+def test_a_refused_submit_still_reports_the_reason(registry):
+    """A refused submit re-renders the form with the reason the model-facing
+    text gives; the removed tool-name list must not come back with it."""
     result = asyncio.run(
         skill_flow(FakeEntry({})).async_step_user(
             {**GOOD, CONF_BODY: "   ", "capabilities": {"actions": PICKED}}
         )
     )
     assert result["errors"] == {"base": "body_required"}
-    assert result["description_placeholders"]["names"] == (
-        "Defined tool names:\n- weather__get_forecasts."
-    )
+    assert "names" not in result["description_placeholders"]
 
 
 def test_a_picked_action_is_stored_with_what_was_filled_in(registry):
@@ -554,10 +548,9 @@ def test_saving_a_renamed_row_stores_the_name_and_note_with_the_action(registry)
     ]
 
 
-def test_a_renamed_row_opens_with_its_name_and_shows_it_in_the_reference(registry):
-    """The row is edited as it was written: its Rename prefills the block, and
-    the reference line prints the name the assistant is offered — not the one
-    the action would derive."""
+def test_a_renamed_row_opens_with_its_name(registry):
+    """The row is edited as it was written: its Rename prefills the block with
+    the offered name, not the name the action would derive."""
     entry = FakeEntry(
         {
             "k1": make_skill(
@@ -573,7 +566,7 @@ def test_a_renamed_row_opens_with_its_name_and_shows_it_in_the_reference(registr
     assert prefill_of(result)["capabilities.actions"] == [
         {"action": "weather.get_forecasts", "alias": "get_weather_now"}
     ]
-    assert "- get_weather_now." in result["description_placeholders"]["names"]
+
 
 
 def test_editing_a_row_is_not_a_collision_with_itself(registry):

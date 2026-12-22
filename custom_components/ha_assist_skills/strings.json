@@ -36,7 +36,7 @@
           "data_description": {
             "name": "Up to 64 characters. What the assistant calls it.",
             "description": "Up to 200 characters: the situation this skill covers.",
-            "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters.\n{names}"
+            "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
             "capabilities": {
@@ -59,7 +59,7 @@
           "data_description": {
             "name": "Up to 64 characters. What the assistant calls it.",
             "description": "Up to 200 characters: the situation this skill covers.",
-            "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters.\n{names}"
+            "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
             "capabilities": {

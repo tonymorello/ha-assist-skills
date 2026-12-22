@@ -84,25 +84,7 @@ _BUNDLE_SCHEMA = vol.Schema(
 # picker over the action registry. Each row can be renamed and annotated from its
 # own menu (the action block's `alias` and `note`); an unnamed row takes the name
 # its action derives (`weather.get_forecasts` becomes `weather__get_forecasts`).
-# The rule is stated where the picks live, and the reference line under the
-# procedure prints the exact names whenever the flow knows them: an edit's stored
-# grants, or the picks of a refused submit.
-def _call_names(grants: list[Grant]) -> str:
-    """The names the assistant will be offered, spelled as the author must write
-    them, as a list under its own heading: a list is scanned, a sentence about
-    names is read. Nothing picked yet says so and states the rule, because
-    naming an unreachable action in a procedure is the mistake this block exists
-    to prevent."""
-    if not grants:
-        return (
-            "Defined tool names: none yet. Each row in the Tools box is offered "
-            "as a tool named after its action — weather.get_forecasts becomes "
-            "weather__get_forecasts — unless its menu renames the row. Name "
-            "only those in the procedure, or nothing."
-        )
-    return "Defined tool names:\n" + "\n".join(
-        f"- {offered_name(grant)}." for grant in grants
-    )
+# The rule is stated where the picks live.
 _SKILL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): str,
@@ -196,9 +178,6 @@ class _RefusingFlow(ConfigSubentryFlow):
         """The model-facing reasons are the ones a human can act on, so they
         travel as placeholders rather than being re-derived here.
 
-        A step whose form text names something the flow computed (the callable
-        names) passes those through as well: a refused submit re-renders the form,
-        and the reference line must still say what it said.
         """
         shown = {"reasons": "\n".join(reasons)}
         if granted_by is not None:
@@ -219,10 +198,8 @@ class SkillSubentryFlow(_RefusingFlow):
     a collapsed box below it.
 
     The names a grant produces follow the picker's own rule — `weather.get_forecasts`
-    is offered as `weather__get_forecasts` — so the rule is stated in the box, and
-    the reference line under the procedure prints the exact names whenever the flow
-    knows them: on an edit, the row's stored grants; after a refused submit, the
-    picks it was given. Nothing about an action is typed: the tool a grant becomes
+    is offered as `weather__get_forecasts` — so the rule is stated in the box,
+    where the picks live. Nothing about an action is typed: the tool a grant becomes
     is built from the registry when an assistant is asked.
     """
 
@@ -302,9 +279,10 @@ class SkillSubentryFlow(_RefusingFlow):
         return unknown
 
     def _reference(self) -> dict[str, str]:
-        """The placeholders every rendering of the merged form needs: the
-        reference line, and on an edit the identifier naming which skill this is."""
-        placeholders = {"names": _call_names(self._granted)}
+        """The placeholders the merged form needs: on an edit, the identifier
+        naming which skill this is. The tool-name list under the procedure was
+        removed as redundant — the grant box and the namer show the names."""
+        placeholders = {}
         if self._slug is not None:
             placeholders["slug"] = self._slug
         return placeholders

@@ -136,17 +136,10 @@ A picker step before the writing step was the earlier shape, on the reasoning
 that a name cannot be known before its pick; what replaced it is the naming
 rule: a grant becomes a tool named for the domain and method in one fixed
 spelling (`weather.get_forecasts` becomes `weather__get_forecasts`), stated in
-the box. The reference line under the procedure field still prints the exact
-names wherever the flow knows them — an edit's stored grants, or a refused
-submit's picks — as a list under its own heading (a list is scanned, a sentence
-about names is read):
-
-```
-Defined tool names:
-- weather__get_forecasts.
-```
-
-Where nothing is picked yet it states the rule instead of an empty list. This is
+the box. A reference line under the procedure field once printed the exact
+names wherever the flow knew them — an edit's stored grants, or a refused
+submit's picks; it was removed as redundant, since the grant box shows the
+rows and the frontend namer stamps their names on them. This is
 the trade the collapsed box makes knowingly: a core form cannot re-render while
 the author types, so a fresh pick's name appears after the save rather than as
 it is made. A procedure that names something the picks cannot produce is still
