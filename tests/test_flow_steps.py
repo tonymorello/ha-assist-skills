@@ -507,6 +507,32 @@ def test_a_note_over_the_limit_is_refused_on_the_form(registry):
     assert result["errors"] == {"base": "tool_note_too_long"}
 
 
+def test_a_mixed_case_rename_saves_lowercase(registry):
+    """One normalisation point: the stored row, the offered name, and the
+    collision check all see the same lowercase text — a hand-written name and
+    its lowercase twin are the same name."""
+    result = add_skill(
+        FakeEntry({}),
+        grants=[{"action": "weather.get_forecasts", "alias": "MyTool"}],
+    )
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_ACTIONS] == [
+        {"action": "weather.get_forecasts", "alias": "mytool"}
+    ]
+
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Weather Today",
+                actions=[{"action": "weather.get_forecasts", "alias": "mytool"}],
+            )
+        }
+    )
+    result = add_skill(entry, grants=[{"action": "light.turn_on", "alias": "MyTool"}])
+    assert result["errors"] == {"base": "tool_name_taken"}
+
+
 def test_saving_a_renamed_row_stores_the_name_and_note_with_the_action(registry):
     result = add_skill(
         FakeEntry({}),

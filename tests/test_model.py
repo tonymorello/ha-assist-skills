@@ -38,6 +38,7 @@ from ha_assist_skills.model import (
     all_actions,
     find_skill,
     is_action,
+    normalize_tool_name,
     offered_name,
     offered_title,
     index_text,
@@ -517,6 +518,15 @@ def test_a_rename_that_is_not_a_name_falls_back_to_the_derived_one():
     assert offered_title(Grant(WEATHER_ACTION, alias="get_weather_forecast")) == (
         "Get Weather Forecast"
     )
+
+
+def test_a_mixed_case_name_is_offered_lowercase():
+    """Case is corrected, not refused: the offered name is lowercase text, the
+    title still reads as words. The save applies the same normalisation, so
+    row, offer, and procedure agree."""
+    assert normalize_tool_name("MyTool") == "mytool"
+    assert offered_name(Grant(WEATHER_ACTION, alias="MyTool")) == "mytool"
+    assert offered_title(Grant(WEATHER_ACTION, alias="My_Tool")) == "My Tool"
 
 
 def test_a_note_over_the_limit_is_refused_by_name():

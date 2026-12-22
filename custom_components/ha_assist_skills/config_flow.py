@@ -60,6 +60,7 @@ from .model import (
     Grant,
     action_owners,
     grants_of_row,
+    normalize_tool_name,
     offered_name,
     skill_record,
     stored_slug,
@@ -373,8 +374,14 @@ class SkillSubentryFlow(_RefusingFlow):
         taken_names = self._granted_tool_names(exclude_id)
         used: set[str] = set()
         for grant in grants:
-            name = grant.alias if grant.alias else tool_name(grant.action)
-            if grant.alias and not valid_tool_name(grant.alias):
+            # Case is corrected here, once: the stored row, the offered name,
+            # and the collision check all see the same lowercase text.
+            name = (
+                normalize_tool_name(grant.alias)
+                if grant.alias
+                else tool_name(grant.action)
+            )
+            if grant.alias and not valid_tool_name(name):
                 return self._refuse_with_reasons(
                     step,
                     _SKILL_SCHEMA,
@@ -382,8 +389,8 @@ class SkillSubentryFlow(_RefusingFlow):
                     "tool_name_invalid",
                     [
                         f"'{grant.action}' was renamed to '{grant.alias}'. A "
-                        "tool name uses only letters, digits, _ and -, up to 64 "
-                        "characters.",
+                        "tool name uses only lowercase letters, digits, _ and "
+                        "-, up to 64 characters.",
                     ],
                     placeholders=self._reference(),
                 )
@@ -403,8 +410,9 @@ class SkillSubentryFlow(_RefusingFlow):
             # Every row that saves carries its name: an unnamed row is stored
             # under the canonical name it was offered, so the row itself shows
             # what the assistant calls it, and changing it later is the same
-            # edit. The stored name is byte-identical to the fallback — an
-            # annotation of the derivation, not a departure from it.
+            # edit. A hand-written name is stored normalised (lowercase); a
+            # derived one is byte-identical to the fallback — an annotation of
+            # the derivation, not a departure from it.
             grant.alias = name
 
         self._granted = grants

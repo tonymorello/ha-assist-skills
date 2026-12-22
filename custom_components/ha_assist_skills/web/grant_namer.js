@@ -94,7 +94,13 @@
       // update path carries it into the row. Re-dispatching a second event
       // from here was tried first and did not land (observed live, vm106).
       if (value.alias) {
-        // Replace only a name we stamped ourselves; the author's Rename wins.
+        // Lowercase, as the save does: the row shows the name that will be
+        // offered. Then replace only a name we stamped ourselves; the
+        // author's Rename survives its own text.
+        const lower = String(value.alias).toLowerCase();
+        if (lower !== value.alias) {
+          value.alias = lower;
+        }
         if (previous && value.alias === canonical(previous)) {
           value.alias = name;
         }

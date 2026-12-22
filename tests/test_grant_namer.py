@@ -53,6 +53,8 @@ def test_the_namer_listens_in_capture_and_stamps_the_original_event():
     # Only whole-row sources: the editor merges the previous block's alias,
     # so inner parameter events must not drive the tracking.
     assert 'path[0].tagName !== "HA-AUTOMATION-ACTION-EDITOR"' in source
+    # The row shows the lowercase text the save will store.
+    assert "toLowerCase()" in source
 
 
 def test_the_setup_registers_the_file_and_the_extra_url():

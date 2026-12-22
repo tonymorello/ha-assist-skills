@@ -160,9 +160,15 @@ offered **Rename** and **Add note** on each row's menu, writing `alias` and
 This integration consumes both: a Rename *is* the name the tool is
 offered under, and a note joins the description the assistant reads, after the
 pinned-parameters line. A name is refused rather than slugified — providers
-accept `[a-zA-Z0-9_-]{1,64}` (the grammar `llm_openai_compatible` compiles to),
-and a procedure must name the exact string the tool is offered under, so a
-silent rewrite would break the text that cites it. Names are one namespace per
+accept only `[a-zA-Z0-9_-]{1,64}` (the grammar `llm_openai_compatible`
+compiles to), and a procedure must name the exact string the tool is offered
+under, so a silent rewrite would break the text that cites it.
+Case is the one exception, corrected rather than refused: names are
+normalised to lowercase at save (`normalize_tool_name` is the single point
+both the flow and `offered_name` pass through), because providers differ on
+case and a procedure should never guess which spelling it was typed in. A
+name and its mixed-case twin are therefore the same name — the collision
+check sees the normalised text either way. Names are one namespace per
 bundle: two rows sharing a name, chosen or derived, would leave a procedure
 unable to say which tool it means, so the save is refused with the colliding
 name. An unnamed row keeps the derived name, and a stored alias that no longer

@@ -52,7 +52,8 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    That spelling is what the procedure must use, and the names of stored grants
    are printed under the procedure field, as they are after any refused submit.
    A row's menu can **Rename** it — the tool is then offered under that name,
-   and the procedure must use it — and **Add note** adds to what the assistant
+   and the procedure must use it (names are lowercase; a mixed-case name is
+   corrected on save) — and **Add note** adds to what the assistant
    reads about the tool. A name you set by hand is never overwritten. Each
    skill is a row with Home
    Assistant's native edit and delete.

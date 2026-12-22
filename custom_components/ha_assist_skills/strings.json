@@ -41,7 +41,7 @@
           "sections": {
             "capabilities": {
               "name": "Grant tool usage",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank. Each row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank. Each row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
               "data": {
                 "actions": "Tools"
               }
@@ -64,7 +64,7 @@
           "sections": {
             "capabilities": {
               "name": "Grant tool usage",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank. Each row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank. Each row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
               "data": {
                 "actions": "Tools"
               }
@@ -85,7 +85,7 @@
         "action_taken": "{granted_by} already grants that action. Name it in this procedure instead of granting it twice — the assistant would be offered one tool either way. {reasons}",
         "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this bundle is enabled for, so keep a skill to the few it actually needs. {reasons}",
         "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
-        "tool_name_invalid": "That tool name is not valid. A name uses only letters, digits, _ and -, up to 64 characters.",
+        "tool_name_invalid": "That tool name is not valid. A name uses only lowercase letters, digits, _ and -, up to 64 characters.",
         "tool_name_taken": "Another tool in this bundle is already offered under that name. Rename one of the rows.",
         "tool_note_too_long": "That note is too long. A note is at most 1024 characters."
       }

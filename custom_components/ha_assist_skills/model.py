@@ -533,7 +533,17 @@ def tool_name(action_id: str) -> str:
     return action_id.replace(".", "__")
 
 
-_TOOL_NAME_RE = re.compile(rf"[a-zA-Z0-9_-]{{1,{MAX_TOOL_NAME}}}")
+_TOOL_NAME_RE = re.compile(rf"[a-z0-9_-]{{1,{MAX_TOOL_NAME}}}")
+
+
+def normalize_tool_name(name: str) -> str:
+    """One normalisation point: tool names are lowercase.
+
+    Renames arrive as free text; lowercasing at save keeps the stored row, the
+    offered name, and the name a procedure writes in agreement. Titles are
+    derived from the name, so the friendly label still reads as words.
+    """
+    return name.lower()
 
 
 def valid_tool_name(name: str) -> bool:
@@ -541,23 +551,22 @@ def valid_tool_name(name: str) -> bool:
 
     The row's Rename takes free text; only this shape survives the trip to an
     OpenAI-compatible endpoint, and a procedure can only name what it can see.
+    Check the normalised form: case is corrected, not refused.
     """
-    return bool(_TOOL_NAME_RE.fullmatch(name))
+    return bool(_TOOL_NAME_RE.fullmatch(normalize_tool_name(name)))
 
 
 def offered_name(grant: Grant) -> str:
     """The name this grant's tool is offered under: its Rename, else derived."""
-    return grant.alias if valid_tool_name(grant.alias) else tool_name(grant.action)
+    normalised = normalize_tool_name(grant.alias)
+    return normalised if valid_tool_name(normalised) else tool_name(grant.action)
 
 
 def offered_title(grant: Grant) -> str:
     """The friendly label for the offered name: a Rename as words, or the
     action's own method name without its domain — which way is only UI text."""
-    source = (
-        grant.alias
-        if valid_tool_name(grant.alias)
-        else grant.action.partition(".")[2]
-    )
+    normalised = normalize_tool_name(grant.alias)
+    source = normalised if valid_tool_name(normalised) else grant.action.partition(".")[2]
     return source.replace("_", " ").title()
 
 
