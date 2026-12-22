@@ -34,6 +34,11 @@
   console.info("[Assist Skills] grant namer active");
 
   const DOMAIN = "ha_assist_skills";
+  // Temporary instrumentation while this lands on vm106: reports every
+  // value-changed that reaches the window from one of our dialogs, so the
+  // console shows whether the script runs and what it sees. Remove once the
+  // pick-time stamp is confirmed.
+  const DEBUG = true;
   const ACTION_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
   // Mirrors model.tool_name: every dot becomes a double underscore.
@@ -43,15 +48,17 @@
   // replaced while an author's name is not.
   const known = new WeakMap();
 
-  const inOurDialog = (path) =>
-    path.some(
-      (el) => el.tagName === "STEP-FLOW-FORM" && el.domain === DOMAIN
-    );
-
   window.addEventListener("value-changed", (ev) => {
     const path = ev.composedPath();
     const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
-    if (!row || !inOurDialog(path)) {
+    const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
+    if (DEBUG && form && form.domain === DOMAIN) {
+      console.info("[gsn] value-changed", {
+        row: !!row,
+        value: ev.detail && ev.detail.value,
+      });
+    }
+    if (!row || !form || form.domain !== DOMAIN) {
       return;
     }
 
