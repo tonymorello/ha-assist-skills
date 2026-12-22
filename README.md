@@ -43,14 +43,15 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    "Weather"). The name is what an assistant is offered, so a second, unrelated
    set of procedures is a second entry of this integration.
 2. On its page, use **"Add skill"**. One screen writes it: a name, when to use
-   it, the procedure — and at the bottom a collapsed **Grant tool usage** box
+   it, the procedure — and a collapsed **Expose tools** box
    where you pick from Home Assistant's own action registry (optional — most
    skills need none). Each pick is offered as a tool named after the action
    (`weather.get_forecasts` → `weather__get_forecasts`), and the row carries
    that name the moment the action is chosen — a small frontend extension ships
    with the integration for exactly this; the save repeats and validates it.
-   That spelling is what the procedure must use, and the names of stored grants
-   are printed under the procedure field, as they are after any refused submit.
+   That spelling is what the procedure must use; when any tool is active, a
+   collapsed **Available tools** box lists every tool the assistant holds right
+   now, across all active skills.
    A row's menu can **Rename** it — the tool is then offered under that name,
    and the procedure must use it (names are lowercase; a mixed-case name is
    corrected on save) — and **Add note** adds to what the assistant
