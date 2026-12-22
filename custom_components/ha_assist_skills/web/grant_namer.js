@@ -64,6 +64,18 @@
         return;
       }
 
+      // Only events the row itself or its editor dispatch. Inner form-field
+      // events (from the action's parameter UI) are also visible to capture —
+      // they stop at the editor's own handler — and letting them update the
+      // tracking would leave the merge on a re-picked action comparing against
+      // the wrong previous action.
+      if (
+        path[0] !== row &&
+        path[0].tagName !== "HA-AUTOMATION-ACTION-EDITOR"
+      ) {
+        return;
+      }
+
       const value = ev.detail && ev.detail.value;
       if (
         !value ||
@@ -77,36 +89,21 @@
       const previous = known.get(row);
       const name = canonical(value.action);
 
-      // The parent's row handler stops propagation, so the original event is
-      // still on its way when we get here. Stamping must therefore happen
-      // after the original has been applied — a microtask runs when the
-      // current dispatch completes — otherwise the original (alias-less) value
-      // would overwrite our stamp last.
-      const stamp = () => {
-        row.dispatchEvent(
-          new CustomEvent("value-changed", {
-            bubbles: true,
-            composed: true,
-            detail: { value: { ...value, alias: name } },
-          })
-        );
-      };
-
+      // Capture runs before the parent's handler reads `ev.detail.value`, so
+      // the stamp is written into the original event's value and core's own
+      // update path carries it into the row. Re-dispatching a second event
+      // from here was tried first and did not land (observed live, vm106).
       if (value.alias) {
         // Replace only a name we stamped ourselves; the author's Rename wins.
-        if (
-          previous &&
-          previous !== value.action &&
-          value.alias === canonical(previous)
-        ) {
-          known.set(row, value.action);
-          queueMicrotask(stamp);
+        if (previous && value.alias === canonical(previous)) {
+          value.alias = name;
         }
+        known.set(row, value.action);
         return;
       }
 
+      value.alias = name;
       known.set(row, value.action);
-      queueMicrotask(stamp);
     },
     { capture: true }
   );

@@ -187,19 +187,22 @@ they are composed, so they cross shadow boundaries, but the parent's own row
 handler (`ha-automation-sortable-list-mixin.ts`, `itemChanged`) calls
 `stopPropagation()`, which makes a bubble-phase window listener blind to them:
 observed live, the active module saw nothing until the phase changed. Capture
-sees every composed event before any inner handler can stop it. Acting must then
-wait for the original dispatch to complete (`queueMicrotask`), or the alias-less
-original would overwrite the stamp last. The script acts only when the composed
-path contains a `step-flow-form` whose `domain` is ours and a
-`ha-automation-action-row`: automations, scripts, and every other flow are
-untouched. When a row's action becomes a `domain.service` with no alias, it
-re-dispatches that row's own `value-changed` with `alias: domain__service` —
-the exact event the row's Rename fires, which the parent editor already accepts.
-An author's hand-set name is never overwritten; a stamped name follows a
-re-picked action, and nothing else does. The save stays the authority — it
-validates a stamped name like any other — and `test_grant_namer` pins that the
-JS derivation is the same expression as `model.tool_name`, because a silent
-drift would show rows named one way and tools offered another.
+runs before any inner handler, so the stamp is written into the original event's
+`detail.value` and core's own update path carries it into the row —
+re-dispatching a second stamped event from the row does not land (observed
+live), and inner form-field events are ignored by requiring the dispatch source
+(`path[0]`) to be the row or its editor: the editor's `_onUiChanged` merges the
+previous block's `alias` (a config key, `ACTION_ROW_CONFIG_KEYS`) into its
+event, so only the two sources that carry the whole row may be stamped. The
+script acts only when the composed path contains a `step-flow-form` whose
+`domain` is ours and a `ha-automation-action-row`: automations, scripts, and
+every other flow are untouched. A row whose action is a `domain.service` with
+no alias gets `alias: domain__service`; an author's hand-set name is never
+overwritten, and a name equal to this script's own derivation of the previous
+action follows a re-picked action. The save stays the authority — it validates
+a stamped name like any other — and `test_grant_namer` pins that the JS
+derivation is the same expression as `model.tool_name`, because a silent drift
+would show rows named one way and tools offered another.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's

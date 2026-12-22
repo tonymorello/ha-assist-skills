@@ -38,15 +38,21 @@ def test_the_namer_only_acts_inside_this_integration():
     assert 'el.tagName === "HA-AUTOMATION-ACTION-ROW"' in source
 
 
-def test_the_namer_listens_in_capture_and_stamps_after_the_original():
+def test_the_namer_listens_in_capture_and_stamps_the_original_event():
     """The parent row handler calls `stopPropagation` (sortable-list mixin,
     itemChanged), so a bubble-phase window listener never sees these events —
     observed live on vm106, 2026-12-22. Capture sees every composed event
-    before any inner handler; stamping must then wait for the original to be
-    applied, or the alias-less original would overwrite it last."""
+    before any inner handler. Re-dispatching a stamped second event did not
+    land either; what works is writing the alias into the original event's
+    value while it is still on its way down, so core's own update path
+    carries it."""
     source = js()
     assert "{ capture: true }" in source
-    assert "queueMicrotask(stamp)" in source
+    assert "value.alias = name" in source
+    assert "queueMicrotask" not in source
+    # Only whole-row sources: the editor merges the previous block's alias,
+    # so inner parameter events must not drive the tracking.
+    assert 'path[0].tagName !== "HA-AUTOMATION-ACTION-EDITOR"' in source
 
 
 def test_the_setup_registers_the_file_and_the_extra_url():
