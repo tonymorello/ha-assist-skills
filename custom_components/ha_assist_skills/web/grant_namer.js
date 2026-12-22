@@ -31,6 +31,7 @@
     return;
   }
   window.haAssistSkillsGrantNamer = true;
+  console.info("[Assist Skills] grant namer active");
 
   const DOMAIN = "ha_assist_skills";
   const ACTION_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
