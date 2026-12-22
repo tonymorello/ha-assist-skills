@@ -154,6 +154,16 @@ caught — one submit, refusal, picks and reasons all still on screen. An edit
 opens on the whole row, its identifier in the description, because one form
 now holds both halves.
 
+One trap found live: the section field must carry **no default**. The frontend's
+initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
+`suggested_value`, then its `default`, and only *then* recurses into an
+expandable's children — so `default={}` seeds the box with `{}` and the inner
+field's suggested value is never reached: an edit opened an empty box over rows
+that did hold grants. With no default the builder recurses, fills the box from
+the children's suggested values, and a submit that never opened the box simply
+omits the key. `test_config_flow` pins the absence of the `default` key in the
+serialized field.
+
 A field's helper text is read by the frontend as
 `config_subentries.<type>.step.<step_id>.**data_description**.<field>` — singular
 (`show-dialog-sub-config-flow.ts::renderShowFormStepFieldHelper`), with the step's

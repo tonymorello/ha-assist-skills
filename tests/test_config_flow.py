@@ -97,6 +97,11 @@ def test_the_skill_form_has_its_three_fields_and_a_collapsed_box():
     assert box["optional"] is True
     assert box["type"] == "expandable"
     assert box["expanded"] is False
+    # No `default` key: the frontend's initial-data builder
+    # (compute-initial-ha-form-data.ts) stops at a field's default before it
+    # ever recurses into an expandable's children — with a default here, an
+    # edit would open an empty box over rows that do hold grants.
+    assert "default" not in box
     assert [f["name"] for f in box["schema"]] == ["actions"]
     assert box["schema"][0]["selector"]["action"] == {}
 

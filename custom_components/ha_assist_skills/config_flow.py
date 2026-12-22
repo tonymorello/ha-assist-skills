@@ -109,7 +109,14 @@ _SKILL_SCHEMA = vol.Schema(
         # hand back an action with fields filled in; the fields are dropped,
         # because the model supplies them and a value that must never vary
         # belongs in a script.
-        vol.Optional("capabilities", default={}): section(
+        # The section field must carry NO default: the frontend's initial-data
+        # builder (compute-initial-ha-form-data.ts) checks a field's default
+        # before recursing into an expandable's children, so a `default={}`
+        # here would seed the box with {} and never read the suggested values
+        # its inner field carries. Absence of the key is what makes an edit
+        # prefill; a submit with the box untouched simply omits the key, and
+        # `_take_grants` reads it as an empty pick.
+        vol.Optional("capabilities"): section(
             vol.Schema({vol.Optional("actions"): ActionSelector()}), {"collapsed": True}
         ),
     }
