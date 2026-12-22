@@ -128,6 +128,31 @@ def test_the_grant_is_offered_under_the_actions_own_name():
     assert with_hass(run)
 
 
+def test_a_renamed_grant_is_offered_under_the_name_the_author_chose():
+    """The row's Rename is the name; its Add note joins what the tool says,
+    after everything the registry provides — the author writes it knowing all of
+    that. An unreadable Rename offers the derived name, never nothing."""
+
+    async def run(hass):
+        register(hass, schema=DOCUMENTED)
+        named = Grant(
+            "weather.get_forecasts",
+            alias="get_weather_now",
+            note="Say it before advising on rain.",
+        )
+        tools = grant_tools(hass, [named])
+        assert tools[0].name == "get_weather_now"
+        assert tools[0].title == "Get Weather Now"
+        assert tools[0].description.startswith("Get forecasts from a weather service.")
+        assert tools[0].description.endswith("Say it before advising on rain.")
+
+        unreadable = Grant("weather.get_forecasts", alias="Get me the weather!")
+        assert grant_tools(hass, [unreadable])[0].name == "weather__get_forecasts"
+        return True
+
+    assert with_hass(run)
+
+
 def test_the_tool_is_attributed_to_this_integration():
     """It performs another integration's action, but this integration shipped it:
     core files a repair issue for an API whose tools name nothing."""

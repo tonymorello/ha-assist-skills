@@ -48,7 +48,7 @@ from homeassistant.helpers.llm import ActionTool, LLMContext, ToolInput, ToolRes
 from homeassistant.const import CONF_EXCLUDE, TargetKey
 
 from .const import DOMAIN
-from .model import Grant
+from .model import Grant, offered_name, offered_title
 
 # The keys a target selector accepts in an entity filter. `supported_features` is
 # deliberately absent — see the module docstring.
@@ -248,7 +248,10 @@ class ActionGrantTool(ActionTool):
         self.integration = DOMAIN
         self._action_id = action_id
         self._grant = grant
-        self.title = name.replace("_", " ").title()
+        # The row's Rename is the name; without one, the derived name stands.
+        # The title is friendly text either way, never the raw name.
+        self.name = offered_name(grant)
+        self.title = offered_title(grant)
         self.parameters = _parameters(described, grant)
         if not self.description:
             self.description = _description(grant, described)
@@ -258,6 +261,10 @@ class ActionGrantTool(ActionTool):
         pinned = _pinned_text(grant)
         if pinned:
             self.description = f"{self.description} {pinned}"
+        # The row's Add note is the author's own guidance, last because it is
+        # written knowing everything above it.
+        if grant.note:
+            self.description = f"{self.description} {grant.note}"
 
     @override
     async def async_call(

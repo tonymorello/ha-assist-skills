@@ -46,7 +46,7 @@
                 "actions": "Tools"
               },
               "data_description": {
-                "actions": "Home Assistant's own action picker: search an action, choose a target, add it. Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts; that is the spelling the procedure must use. Anything you fill in is decided and taken off what the assistant may supply. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
+                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the assistant is offered: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is offered under its action's name: weather.get_forecasts becomes weather__get_forecasts."
               }
             }
           }
@@ -72,7 +72,7 @@
                 "actions": "Tools"
               },
               "data_description": {
-                "actions": "Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
+                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the assistant is offered: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is offered under its action's name: weather.get_forecasts becomes weather__get_forecasts."
               }
             }
           }
@@ -90,7 +90,10 @@
         "action_invalid": "An action is picked, not typed: choose it from the list Home Assistant provides. {reasons}",
         "action_taken": "{granted_by} already grants that action. Name it in this procedure instead of granting it twice — the assistant would be offered one tool either way. {reasons}",
         "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this bundle is enabled for, so keep a skill to the few it actually needs. {reasons}",
-        "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later."
+        "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
+        "tool_name_invalid": "That tool name is not valid. A name uses only letters, digits, _ and -, up to 64 characters.",
+        "tool_name_taken": "Another tool in this bundle is already offered under that name. Rename one of the rows.",
+        "tool_note_too_long": "That note is too long. A note is at most 1024 characters."
       }
     }
   }

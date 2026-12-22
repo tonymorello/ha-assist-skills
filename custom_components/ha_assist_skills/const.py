@@ -38,6 +38,16 @@ CONF_ACTIONS = "actions"  # a list of 'domain.action' ids
 # skill's capabilities stay few.
 MAX_ACTIONS_PER_SKILL = 8
 
+# A tool name is the row's Rename text, kept for the provider's charset: the
+# OpenAI-compatible call grammar accepts [a-zA-Z0-9_-] up to 64 characters.
+# Anything else is refused at save rather than silently slugged, because a
+# procedure must name the exact name the tool is offered under.
+MAX_TOOL_NAME = 64
+
+# A row's Add note is what the assistant reads about the tool, so it belongs in
+# the prompt: capped so one note cannot crowd the tool list out of it.
+MAX_TOOL_NOTE = 1024
+
 # Legacy keys, read only to move an old entry into this shape.
 CONF_TOOLS_LEGACY = "tools"  # 0.4.0 authored declarations; a grant is an id now
 CONF_SET = "set"  # skill rows pointed at a set subentry

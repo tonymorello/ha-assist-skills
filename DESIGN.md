@@ -154,6 +154,23 @@ caught — one submit, refusal, picks and reasons all still on screen. An edit
 opens on the whole row, its identifier in the description, because one form
 now holds both halves.
 
+A row may overrule the derived name. Home Assistant's action editor has always
+offered **Rename** and **Add note** on each row's menu, writing `alias` and
+`note` into the action block — core stores them and builds nothing from them.
+This integration consumes both: a Rename *is* the name the tool is
+offered under, and a note joins the description the assistant reads, after the
+pinned-parameters line. A name is refused rather than slugified — providers
+accept `[a-zA-Z0-9_-]{1,64}` (the grammar `llm_openai_compatible` compiles to),
+and a procedure must name the exact string the tool is offered under, so a
+silent rewrite would break the text that cites it. Names are one namespace per
+bundle: two rows sharing a name, chosen or derived, would leave a procedure
+unable to say which tool it means, so the save is refused with the colliding
+name. An unnamed row keeps the derived name, and a stored alias that no longer
+reads as a name (a hand-edited config) falls back to the derived one — reading
+is forgiving where saving was strict. The block's other script mechanics
+(`enabled`, `response_variable`) are still dropped: `alias` and `note` survive
+because the author wrote them.
+
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
 `suggested_value`, then its `default`, and only *then* recurses into an

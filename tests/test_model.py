@@ -26,6 +26,7 @@ from ha_assist_skills.const import (
     CONF_SKILLS,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
+    MAX_TOOL_NOTE,
     SUBENTRY_TYPE_SET_LEGACY,
     SUBENTRY_TYPE_SKILL,
 )
@@ -37,6 +38,8 @@ from ha_assist_skills.model import (
     all_actions,
     find_skill,
     is_action,
+    offered_name,
+    offered_title,
     index_text,
     parse_bundle,
     plan_migration,
@@ -478,9 +481,10 @@ def test_the_editors_own_shape_is_what_a_row_is_written_with():
     assert Grant(WEATHER_ACTION).as_config() == {"action": WEATHER_ACTION}
 
 
-def test_the_script_noise_an_action_block_carries_is_not_kept():
-    """`alias`, `note`, `enabled`: nothing about a capability, and storing them
-    would only add fields nobody reads."""
+def test_the_authors_rename_and_note_are_kept_and_the_rest_of_the_block_noise_is_not():
+    """`alias` and `note` are the row's Rename and Add note: the author wrote
+    them, the row must show them again, and the tool is built from them.
+    `enabled` and `response_variable` remain noise about script mechanics."""
     grants, _ = granted(
         {
             "action": WEATHER_ACTION,
@@ -490,7 +494,37 @@ def test_the_script_noise_an_action_block_carries_is_not_kept():
             "response_variable": "fx",
         }
     )
-    assert grants[0].as_config() == {"action": WEATHER_ACTION}
+    assert grants[0].as_config() == {
+        "action": WEATHER_ACTION,
+        "alias": "forecast",
+        "note": "for the morning",
+    }
+
+
+def test_a_rename_that_is_not_a_name_falls_back_to_the_derived_one():
+    """Reading is forgiving where saving refused: a stored name a provider could
+    not accept offers the derived name rather than nothing."""
+    named = Grant(WEATHER_ACTION, alias="Get me the weather!")
+    unnamed = Grant(WEATHER_ACTION)
+    long_name = Grant(WEATHER_ACTION, alias="x" * 65)
+    assert offered_name(named) == "weather__get_forecasts"
+    assert offered_name(unnamed) == "weather__get_forecasts"
+    assert offered_name(long_name) == "weather__get_forecasts"
+    assert offered_name(Grant(WEATHER_ACTION, alias="get_weather_forecast")) == (
+        "get_weather_forecast"
+    )
+    assert offered_title(named) == "Get Forecasts"
+    assert offered_title(Grant(WEATHER_ACTION, alias="get_weather_forecast")) == (
+        "Get Weather Forecast"
+    )
+
+
+def test_a_note_over_the_limit_is_refused_by_name():
+    grants, refused = granted(
+        {"action": WEATHER_ACTION, "note": "n" * (MAX_TOOL_NOTE + 1)}
+    )
+    assert not grants
+    assert refused[WEATHER_ACTION].startswith("its note is over")
 
 
 def test_a_row_written_before_targets_were_kept_still_reads():

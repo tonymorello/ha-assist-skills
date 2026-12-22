@@ -36,6 +36,7 @@ from ha_assist_skills.const import (
     CONF_SLUG,
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
+    MAX_TOOL_NOTE,
     SUBENTRY_TYPE_SKILL,
 )
 
@@ -451,6 +452,97 @@ def test_a_second_skill_cannot_grant_what_the_first_one_has(registry):
 
     assert result["errors"] == {"base": "action_taken"}
     assert result["description_placeholders"]["granted_by"] == "Morning Round"
+
+
+def test_a_rename_must_be_a_name_a_provider_accepts(registry):
+    """Rename takes free text; only a name that survives the trip to the model
+    is stored. Slugifying it here would break the procedure that names it."""
+    for alias in ("Get me the weather!", "weather.get_forecasts", "x" * 65, ""):
+        submitted = [{"action": "weather.get_forecasts", "alias": alias}]
+        if alias:
+            result = add_skill(FakeEntry({}), grants=submitted)
+            assert result["errors"] == {"base": "tool_name_invalid"}, alias
+    # An empty rename is no rename: the derived name stands.
+    result = add_skill(
+        FakeEntry({}), grants=[{"action": "weather.get_forecasts", "alias": "  "}]
+    )
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_ACTIONS] == [{"action": "weather.get_forecasts"}]
+
+
+def test_two_rows_of_one_bundle_cannot_share_a_tool_name(registry):
+    """A chosen name may not take one another row already offers, whether that
+    row chose it or derived it: the procedure could not say which tool it means."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Morning Round",
+                actions=[{"action": "weather.get_forecasts", "alias": "get_weather"}],
+            )
+        }
+    )
+    result = add_skill(entry, grants=[{"action": "light.turn_on", "alias": "get_weather"}])
+    assert result["errors"] == {"base": "tool_name_taken"}
+
+    entry = FakeEntry(
+        {"k1": make_skill("k1", "Morning Round", actions=["light.turn_on"])}
+    )
+    result = add_skill(
+        entry, grants=[{"action": "weather.get_forecasts", "alias": "light__turn_on"}]
+    )
+    assert result["errors"] == {"base": "tool_name_taken"}
+
+
+def test_a_note_over_the_limit_is_refused_on_the_form(registry):
+    result = add_skill(
+        FakeEntry({}),
+        grants=[{"action": "weather.get_forecasts", "note": "n" * (MAX_TOOL_NOTE + 1)}],
+    )
+    assert result["errors"] == {"base": "tool_note_too_long"}
+
+
+def test_saving_a_renamed_row_stores_the_name_and_note_with_the_action(registry):
+    result = add_skill(
+        FakeEntry({}),
+        grants=[
+            {
+                "action": "weather.get_forecasts",
+                "alias": "get_weather_now",
+                "note": "say it before advising on rain",
+            }
+        ],
+    )
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_ACTIONS] == [
+        {
+            "action": "weather.get_forecasts",
+            "alias": "get_weather_now",
+            "note": "say it before advising on rain",
+        }
+    ]
+
+
+def test_a_renamed_row_opens_with_its_name_and_shows_it_in_the_reference(registry):
+    """The row is edited as it was written: its Rename prefills the block, and
+    the reference line prints the name the assistant is offered — not the one
+    the action would derive."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Weather Today",
+                actions=[{"action": "weather.get_forecasts", "alias": "get_weather_now"}],
+            )
+        }
+    )
+    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
+    result = asyncio.run(flow.async_step_reconfigure(None))
+
+    assert prefill_of(result)["capabilities.actions"] == [
+        {"action": "weather.get_forecasts", "alias": "get_weather_now"}
+    ]
+    assert "- get_weather_now." in result["description_placeholders"]["names"]
 
 
 def test_editing_a_row_is_not_a_collision_with_itself(registry):

@@ -60,9 +60,11 @@ from .model import (
     Grant,
     action_owners,
     grants_of_row,
+    offered_name,
     skill_record,
     stored_slug,
     tool_name,
+    valid_tool_name,
     validate_grants,
     validate_skill,
 )
@@ -78,11 +80,12 @@ _BUNDLE_SCHEMA = vol.Schema(
 
 # The skill is authored in one screen: what it says, and — in a collapsed box at
 # the bottom — what it may call. The box opens Home Assistant's own searchable
-# picker over the action registry; the names a grant produces follow a fixed
-# rule (`weather.get_forecasts` becomes `weather__get_forecasts`), so the rule
-# is stated where the picks live and the reference line under the procedure
-# prints the exact names whenever the flow knows them: an edit's stored grants,
-# or the picks of a refused submit.
+# picker over the action registry. Each row can be renamed and annotated from its
+# own menu (the action block's `alias` and `note`); an unnamed row takes the name
+# its action derives (`weather.get_forecasts` becomes `weather__get_forecasts`).
+# The rule is stated where the picks live, and the reference line under the
+# procedure prints the exact names whenever the flow knows them: an edit's stored
+# grants, or the picks of a refused submit.
 def _call_names(grants: list[Grant]) -> str:
     """The names the assistant will be offered, spelled as the author must write
     them, as a list under its own heading: a list is scanned, a sentence about
@@ -91,12 +94,13 @@ def _call_names(grants: list[Grant]) -> str:
     to prevent."""
     if not grants:
         return (
-            "Defined tool names: none yet. Whatever you pick in the Actions box "
-            "becomes a tool named after it — weather.get_forecasts becomes "
-            "weather__get_forecasts. Name only those in the procedure, or nothing."
+            "Defined tool names: none yet. Each row in the Tools box is offered "
+            "as a tool named after its action — weather.get_forecasts becomes "
+            "weather__get_forecasts — unless its menu renames the row. Name "
+            "only those in the procedure, or nothing."
         )
     return "Defined tool names:\n" + "\n".join(
-        f"- {tool_name(grant.action)}." for grant in grants
+        f"- {offered_name(grant)}." for grant in grants
     )
 _SKILL_SCHEMA = vol.Schema(
     {
@@ -259,6 +263,24 @@ class SkillSubentryFlow(_RefusingFlow):
         ]
         return action_owners(records)
 
+    def _granted_tool_names(self, exclude_id: str | None) -> set[str]:
+        """Names this bundle already offers — renamed or derived, either.
+
+        A bundle must offer each tool under one name only: two rows sharing a
+        name would leave a procedure unable to say which tool it means. Derived
+        names are unique by construction (actions are unique in a bundle), so
+        this set only ever blocks a Rename onto a name another row holds.
+        """
+        names: set[str] = set()
+        for sub in self._get_entry().subentries.values():
+            if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
+                continue
+            if sub.subentry_id == exclude_id:
+                continue
+            for grant in grants_of_row(sub.data.get(CONF_ACTIONS)):
+                names.add(offered_name(grant))
+        return names
+
     async def _unknown_actions(self, actions: list[str]) -> list[str]:
         """Actions the registry does not know, as the sentences to show.
 
@@ -316,6 +338,8 @@ class SkillSubentryFlow(_RefusingFlow):
                 error = "action_taken"
             elif why.startswith("a skill grants at most"):
                 error = "actions_too_many"
+            elif why.startswith("its note is over"):
+                error = "tool_note_too_long"
             else:
                 error = "action_invalid"
             granted_by = why.split("'")[1] if why.startswith("already granted") else ""
@@ -341,6 +365,41 @@ class SkillSubentryFlow(_RefusingFlow):
                 unknown,
                 placeholders=self._reference(),
             )
+
+        # Names last: they belong only to what survived the other checks. A
+        # Rename must be a name a provider accepts — slugifying free text would
+        # silently break the procedure that names it — and no two tools of one
+        # bundle may share a name, whether it was chosen or derived.
+        taken_names = self._granted_tool_names(exclude_id)
+        used: set[str] = set()
+        for grant in grants:
+            name = grant.alias if grant.alias else tool_name(grant.action)
+            if grant.alias and not valid_tool_name(grant.alias):
+                return self._refuse_with_reasons(
+                    step,
+                    _SKILL_SCHEMA,
+                    user_input,
+                    "tool_name_invalid",
+                    [
+                        f"'{grant.action}' was renamed to '{grant.alias}'. A "
+                        "tool name uses only letters, digits, _ and -, up to 64 "
+                        "characters.",
+                    ],
+                    placeholders=self._reference(),
+                )
+            if name in taken_names or name in used:
+                return self._refuse_with_reasons(
+                    step,
+                    _SKILL_SCHEMA,
+                    user_input,
+                    "tool_name_taken",
+                    [
+                        f"'{name}' is already a tool name in this bundle. "
+                        "Rename one of the rows so each tool has its own.",
+                    ],
+                    placeholders=self._reference(),
+                )
+            used.add(name)
 
         self._granted = grants
         return None

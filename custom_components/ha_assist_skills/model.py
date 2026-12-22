@@ -46,6 +46,8 @@ from .const import (
     MAX_SKILL_DESCRIPTION,
     MAX_SKILL_NAME,
     MAX_SKILL_SLUG,
+    MAX_TOOL_NAME,
+    MAX_TOOL_NOTE,
     CONF_TOOLS_LEGACY,
     SUBENTRY_TYPE_SET_LEGACY,
     SUBENTRY_TYPE_SKILL,
@@ -60,25 +62,35 @@ class Grant:
     the action editor while picking it. Both are pinned: the assistant cannot
     supply a field the skill has decided, and the call uses the author's value.
     What was left blank stays the assistant's to fill, from what the action
-    documents. Nothing about a grant is typed, so nothing is duplicated here —
-    the tool's description, fields and limits still come from the registry
-    (see tools.py).
+    documents.
+
+    ``alias`` and ``note`` are the row's own Rename and Add note: the name the
+    tool is offered under, and text added to what the assistant reads about it.
+    An unnamed grant takes the derived name (`offered_name`), so a name is
+    always defined; nothing else about a grant is typed — its fields and limits
+    still come from the registry (see tools.py).
     """
 
     action: str
     data: dict[str, Any] = field(default_factory=dict)
     target: dict[str, Any] = field(default_factory=dict)
+    alias: str = ""
+    note: str = ""
 
     def as_config(self) -> dict[str, Any]:
         """The grant in the shape Home Assistant's action editor writes and reads.
 
         An editor handed a bare id shows nothing, so an edit would open on an
         empty list and the skill's grants would look as though they had been lost.
-        Only ``action``, ``data`` and ``target`` are kept: the script noise an
-        action block may carry (``alias``, ``note``, ``enabled``, …) says nothing
-        about a capability.
+        ``alias`` and ``note`` are kept because the author wrote them through the
+        row's menu and the row must show them again; the remaining block noise
+        (``enabled``, ``continue_on_error``, …) says nothing about a capability.
         """
         config: dict[str, Any] = {"action": self.action}
+        if self.alias:
+            config["alias"] = self.alias
+        if self.note:
+            config["note"] = self.note
         if self.data:
             config["data"] = dict(self.data)
         if self.target:
@@ -165,6 +177,16 @@ def _values(config: Mapping[str, Any], key: str) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _text(config: Mapping[str, Any], key: str) -> str:
+    """A grant's ``alias`` or ``note``: kept when it is text, else absent.
+
+    These are the action row's Rename and Add note. A block carrying a
+    non-string for either was not written by the menu, so it reads as absent.
+    """
+    value = config.get(key)
+    return str(value).strip() if isinstance(value, str) else ""
+
+
 def grants_of_row(raw: Any) -> list[Grant]:
     """The grants a stored row holds, however invalid the rest of it is.
 
@@ -190,6 +212,8 @@ def grants_of_row(raw: Any) -> list[Grant]:
                 action=named,
                 data=_values(config, "data"),
                 target=_values(config, "target"),
+                alias=_text(config, "alias"),
+                note=_text(config, "note"),
             )
         )
     return grants
@@ -232,6 +256,7 @@ def validate_grants(
             refused[f"{item!r}"] = "not an action"
             continue
         named = named.strip()
+        config = item if isinstance(item, Mapping) else {}
         if not is_action(named):
             refused[named or f"{item!r}"] = "not a 'domain.action' id"
         elif any(grant.action == named for grant in grants):
@@ -240,13 +265,16 @@ def validate_grants(
             refused[named] = f"already granted by '{already[named]}'"
         elif len(grants) >= MAX_ACTIONS_PER_SKILL:
             refused[named] = f"a skill grants at most {MAX_ACTIONS_PER_SKILL} actions"
+        elif len(_text(config, "note")) > MAX_TOOL_NOTE:
+            refused[named] = f"its note is over {MAX_TOOL_NOTE} characters"
         else:
-            config = item if isinstance(item, Mapping) else {}
             grants.append(
                 Grant(
                     action=named,
                     data=_values(config, "data"),
                     target=_values(config, "target"),
+                    alias=_text(config, "alias"),
+                    note=_text(config, "note"),
                 )
             )
             already[named] = ""  # claimed by this skill
@@ -499,9 +527,38 @@ def tool_name(action_id: str) -> str:
     Core's own convention (`{domain}__{name}`, as `homeassistant__call_action`
     names things), so a procedure that says `weather.get_forecasts` and the tool
     list agree without anyone translating between the two — and underscores keep it
-    unmistakably a callable, where a skill's slug is kebab-case.
+    unmistakably a callable, where a skill's slug is kebab-case. A row's Rename
+    overrides it; `offered_name` is what actually gets offered.
     """
     return action_id.replace(".", "__")
+
+
+_TOOL_NAME_RE = re.compile(rf"[a-zA-Z0-9_-]{{1,{MAX_TOOL_NAME}}}")
+
+
+def valid_tool_name(name: str) -> bool:
+    """True if the text is a name a provider would accept for a tool.
+
+    The row's Rename takes free text; only this shape survives the trip to an
+    OpenAI-compatible endpoint, and a procedure can only name what it can see.
+    """
+    return bool(_TOOL_NAME_RE.fullmatch(name))
+
+
+def offered_name(grant: Grant) -> str:
+    """The name this grant's tool is offered under: its Rename, else derived."""
+    return grant.alias if valid_tool_name(grant.alias) else tool_name(grant.action)
+
+
+def offered_title(grant: Grant) -> str:
+    """The friendly label for the offered name: a Rename as words, or the
+    action's own method name without its domain — which way is only UI text."""
+    source = (
+        grant.alias
+        if valid_tool_name(grant.alias)
+        else grant.action.partition(".")[2]
+    )
+    return source.replace("_", " ").title()
 
 
 def all_grants(bundle: SkillBundle) -> list[Grant]:
@@ -542,7 +599,7 @@ def index_text(bundle: SkillBundle) -> str:
         lines.append(f"- {skill.slug}: {skill.description}")
         if skill.grants:
             lines.append(
-                "  Calls: " + ", ".join(tool_name(g.action) for g in skill.grants)
+                "  Calls: " + ", ".join(offered_name(g) for g in skill.grants)
             )
     return "\n".join(lines)
 
