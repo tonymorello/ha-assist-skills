@@ -120,6 +120,8 @@
     }
     const connected = RowElement.prototype.connectedCallback;
     RowElement.prototype.connectedCallback = function () {
+      // Synchronous, before any await: proves the wrap runs at all.
+      debug("connected", {});
       connected?.call(this);
       Promise.resolve(this.updateComplete ?? null).then(() => {
         const form = this.closest("step-flow-form");
