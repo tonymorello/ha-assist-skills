@@ -176,6 +176,25 @@ what the assistant calls it and Rename is always the edit for it
 would have produced — an annotation of the derivation, not a departure from
 it; rows written before carry no alias and keep reading through the fallback.
 
+Naming should not wait for the save, so the browser stamps it. The core action
+editor offers no alias field and no hook, and an integration cannot replace the
+element behind a selector — but an integration *can* ship frontend code: the
+package serves `web/grant_namer.js` through `hass.http.async_register_static_paths`
+and registers it with `frontend.add_extra_js_url`, the route custom panels take
+(dynalite's `async_register_static_paths` is the built-in precedent). The script
+listens for Home Assistant's `value-changed` events — composed, they cross
+shadow boundaries — and acts only when the composed path contains a
+`step-flow-form` whose `domain` is ours and a `ha-automation-action-row`:
+automations, scripts, and every other flow are untouched. When a row's action
+becomes a `domain.service` with no alias, it re-dispatches that row's own
+`value-changed` with `alias: domain__service` — the exact event the row's
+Rename fires, which the parent editor already accepts. An author's hand-set
+name is never overwritten; a stamped name follows a re-picked action, and
+nothing else does. The save stays the authority — it validates a stamped name
+like any other — and `test_grant_namer` pins that the JS derivation is the same
+expression as `model.tool_name`, because a silent drift would show rows named
+one way and tools offered another.
+
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
 `suggested_value`, then its `default`, and only *then* recurses into an

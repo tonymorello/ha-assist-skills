@@ -1,0 +1,98 @@
+/**
+ * Assist Skills — grant namer.
+ *
+ * Stamps the canonical tool name onto an action row the moment its action is
+ * chosen, so the row shows what the assistant will call it before the form is
+ * saved. The backend repeats the same rule at save and is the authority:
+ * `model.tool_name` derives `domain__name` from the action id, and names are
+ * validated and checked for collisions there. If that rule ever changes, this
+ * file must change with it — the stamp is a courtesy, the save is the truth.
+ *
+ * Mechanism: the integration serves this file via a static path and registers
+ * it with `frontend.add_extra_js_url`, so the browser loads it on every page
+ * (the same route custom panels take). It listens for Home Assistant's
+ * `value-changed` events — fired composed, they cross shadow boundaries — and
+ * acts only inside this integration's own config dialogs: the composed path
+ * must contain a `step-flow-form` whose `domain` is `ha_assist_skills`. That
+ * keeps automations, scripts, and every other flow untouched.
+ *
+ * Behaviour:
+ *  - A row whose action is a `domain.service` and has no alias receives
+ *    `alias: domain__service`, re-dispatched from the row exactly as the row's
+ *    own Rename does — the parent editor already accepts that event.
+ *  - A name the author set by hand is never overwritten. A name this script
+ *    stamped is updated if the row's action changes, and left alone otherwise.
+ *  - Re-picking an action on a named row: the author's name survives; only a
+ *    name equal to this script's own derivation of the previous action is
+ *    replaced.
+ */
+(() => {
+  if (window.haAssistSkillsGrantNamer) {
+    return;
+  }
+  window.haAssistSkillsGrantNamer = true;
+
+  const DOMAIN = "ha_assist_skills";
+  const ACTION_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+
+  // Mirrors model.tool_name: every dot becomes a double underscore.
+  const canonical = (action) => action.replaceAll(".", "__");
+
+  // The action each row last carried, so a stamped name can be recognised and
+  // replaced while an author's name is not.
+  const known = new WeakMap();
+
+  const inOurDialog = (path) =>
+    path.some(
+      (el) => el.tagName === "STEP-FLOW-FORM" && el.domain === DOMAIN
+    );
+
+  window.addEventListener("value-changed", (ev) => {
+    const path = ev.composedPath();
+    const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
+    if (!row || !inOurDialog(path)) {
+      return;
+    }
+
+    const value = ev.detail && ev.detail.value;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      typeof value.action !== "string" ||
+      !ACTION_RE.test(value.action)
+    ) {
+      return;
+    }
+
+    const previous = known.get(row);
+    const name = canonical(value.action);
+
+    if (value.alias) {
+      // Replace only a name we stamped ourselves; the author's Rename wins.
+      if (
+        previous &&
+        previous !== value.action &&
+        value.alias === canonical(previous)
+      ) {
+        known.set(row, value.action);
+        row.dispatchEvent(
+          new CustomEvent("value-changed", {
+            bubbles: true,
+            composed: true,
+            detail: { value: { ...value, alias: name } },
+          })
+        );
+      }
+      return;
+    }
+
+    known.set(row, value.action);
+    row.dispatchEvent(
+      new CustomEvent("value-changed", {
+        bubbles: true,
+        composed: true,
+        detail: { value: { ...value, alias: name } },
+      })
+    );
+  });
+})();

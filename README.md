@@ -46,13 +46,15 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    it, the procedure — and at the bottom a collapsed **Grant tool usage** box
    where you pick from Home Assistant's own action registry (optional — most
    skills need none). Each pick is offered as a tool named after the action
-   (`weather.get_forecasts` → `weather__get_forecasts`); that spelling is what
-   the procedure must use, and the names of stored grants are printed under the
-   procedure field, as they are after any refused submit. A row's menu can
-   **Rename** it — the tool is then offered under that name, and the procedure
-   must use it — and **Add note** adds to what the assistant reads about the
-   tool. An unnamed row is saved carrying that canonical name, so every row
-   shows what the assistant calls it. Each skill is a row with Home
+   (`weather.get_forecasts` → `weather__get_forecasts`), and the row carries
+   that name the moment the action is chosen — a small frontend extension ships
+   with the integration for exactly this; the save repeats and validates it.
+   That spelling is what the procedure must use, and the names of stored grants
+   are printed under the procedure field, as they are after any refused submit.
+   A row's menu can **Rename** it — the tool is then offered under that name,
+   and the procedure must use it — and **Add note** adds to what the assistant
+   reads about the tool. A name you set by hand is never overwritten. Each
+   skill is a row with Home
    Assistant's native edit and delete.
 3. Enable the bundle **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.

@@ -1,0 +1,45 @@
+"""The frontend grant namer ships with the integration and mirrors the naming rule.
+
+The stamp in the browser is a courtesy; `model.tool_name` is the authority.
+These tests cannot run the JS, so they pin the two facts that matter: the file
+is served, and its derivation is the same expression as the backend's — a
+silent drift between them would show rows named one way and tools offered
+another.
+"""
+
+from pathlib import Path
+
+from custom_components.ha_assist_skills import DOMAIN, model
+
+WEB_DIR = Path(__file__).parent.parent / "custom_components" / "ha_assist_skills" / "web"
+
+
+def js() -> str:
+    return (WEB_DIR / "grant_namer.js").read_text()
+
+
+def test_the_namer_is_shipped_in_the_package():
+    assert (WEB_DIR / "grant_namer.js").is_file()
+
+
+def test_the_namer_derives_the_same_name_the_backend_does():
+    source = js()
+    # model.tool_name replaces every dot with a double underscore; the JS must
+    # say the same thing, not a single-dot variant.
+    assert 'replaceAll(".", "__")' in source
+    assert 'model.tool_name' in source  # the comment that points at the authority
+    assert model.tool_name("recorder.get_history") == "recorder__get_history"
+
+
+def test_the_namer_only_acts_inside_this_integration():
+    source = js()
+    assert f'const DOMAIN = "{DOMAIN}"' in source
+    assert 'el.tagName === "STEP-FLOW-FORM"' in source
+    assert 'el.tagName === "HA-AUTOMATION-ACTION-ROW"' in source
+
+
+def test_the_setup_registers_the_file_and_the_extra_url():
+    source = (WEB_DIR.parent / "__init__.py").read_text()
+    assert "async_register_static_paths" in source
+    assert "add_extra_js_url" in source
+    assert "grant_namer.js" in source

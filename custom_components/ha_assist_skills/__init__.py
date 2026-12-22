@@ -26,6 +26,7 @@ cleaned, and set rows that carry nothing usable are dropped.
 from __future__ import annotations
 
 import logging
+import pathlib
 from types import MappingProxyType
 from typing import Any
 
@@ -43,7 +44,35 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the integration (config entries only)."""
     hass.data.setdefault(DOMAIN, {})
+    await _offer_grant_namer(hass)
     return True
+
+
+async def _offer_grant_namer(hass: HomeAssistant) -> None:
+    """Ship the small frontend extension that names grant rows as they are built.
+
+    The core action editor offers no alias field and no hook, so the browser is
+    the only place a row can carry its name before the form is saved. The
+    integration serves `web/grant_namer.js` as a static file and registers it
+    as extra frontend JS — the route custom panels take (see dynalite's
+    `async_register_static_paths`). The script acts only inside this
+    integration's dialogs; the save path stays the authority on names, and it
+    validates a stamped name like any other.
+    """
+    if "http" not in hass.config.components:
+        # No HTTP server means no frontend to serve; the config flow works
+        # without it, and names still apply at save.
+        return
+
+    from homeassistant.components import frontend  # noqa: PLC0415
+    from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
+
+    url = f"/local/{DOMAIN}_grant_namer.js"
+    path = str(pathlib.Path(__file__).parent / "web" / "grant_namer.js")
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url, path, cache_headers=False)]
+    )
+    frontend.add_extra_js_url(hass, url)
 
 
 def _ensure_api_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
