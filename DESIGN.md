@@ -186,6 +186,17 @@ the children's suggested values, and a submit that never opened the box simply
 omits the key. `test_config_flow` pins the absence of the `default` key in the
 serialized field.
 
+A second trap, found the same way: a field's helper *inside a section* is read
+(`show-dialog-sub-config-flow.ts:142` builds `sections.<name>.data_description.<field>`
+from the field's path), but whether it is *shown* belongs to the element the
+field's selector renders — and `ha-selector-action` declares no `helper`
+property, so guidance written under that key is computed and discarded: invisible,
+no error. The only prose an expandable box shows is its own section
+description, rendered by `ha-form-expandable` as a plain single `<p>` under the
+heading (no markdown, whitespace collapsed). That is where the Rename and
+Add note instructions live, as one paragraph of plain prose — and
+`test_strings` pins that those words stay there.
+
 A field's helper text is read by the frontend as
 `config_subentries.<type>.step.<step_id>.**data_description**.<field>` — singular
 (`show-dialog-sub-config-flow.ts::renderShowFormStepFieldHelper`), with the step's

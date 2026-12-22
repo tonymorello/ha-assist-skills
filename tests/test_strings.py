@@ -94,22 +94,33 @@ def test_the_form_fields_are_all_described():
         assert form.get("data_description"), f"skill/{step}"
         for field in form["data"]:
             assert form["data_description"][field].strip(), f"skill/{step}: {field}"
-        # Collapsed sections: the box's heading, its helper, and every field
-        # inside are keys the dialog reads under `sections.<name>`; a field
-        # without text renders as a blank behind a chevron nobody can name.
+        # Collapsed sections: the box's heading and its description are keys
+        # the dialog reads under `sections.<name>`. There is no per-field
+        # requirement inside a section: what the field's helper would be is
+        # rendered by the field's selector element, and `ha-selector-action`
+        # declares no `helper` property (verified against
+        # ha-selector-action.ts, dev) — a helper written for it is computed
+        # and thrown away. The only prose the box shows is its own
+        # description, and it must carry the guidance.
         for section_name, section_form in (form.get("sections") or {}).items():
             assert section_form["name"].strip(), f"skill/{step}.{section_name}"
             assert section_form["description"].strip(), f"skill/{step}.{section_name}"
             assert section_form["data"], f"skill/{step}.{section_name}"
-            for field in section_form["data"]:
-                assert section_form["data_description"][field].strip(), (
-                    f"skill/{step}.{section_name}: {field}"
-                )
 
     bundle_form = strings()["config"]["step"]["user"]
     assert bundle_form["title"]
     assert bundle_form["description"]
     assert bundle_form["data"]["bundle_name"]
+
+
+def test_the_grants_box_description_carries_the_naming_instructions():
+    """`ha-selector-action` renders no helper, so the box's own description is
+    the only place an author learns Rename and Add note exist. A copy edit
+    that drops them leaves the feature undiscoverable."""
+    for step, form in strings()["config_subentries"]["skill"]["step"].items():
+        description = form["sections"]["capabilities"]["description"]
+        for token in ("Rename", "Add note", "weather__get_forecasts"):
+            assert token in description, f"skill/{step}"
 
 
 def test_no_literal_braces_in_a_translation_value():
