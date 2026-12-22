@@ -122,6 +122,12 @@
     RowElement.prototype.connectedCallback = function () {
       connected?.call(this);
       Promise.resolve(this.updateComplete ?? null).then(() => {
+        const form = this.closest("step-flow-form");
+        debug("connect", {
+          formFound: !!form,
+          schemaHit: !!form && ourSchema(form.step && form.step.data_schema),
+          shadow: !!this.shadowRoot,
+        });
         if (insideOurFlow(this)) {
           lowerHeader(this);
         }
