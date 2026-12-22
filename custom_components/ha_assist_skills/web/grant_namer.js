@@ -44,15 +44,6 @@
   console.info("[Assist Skills] grant namer active");
 
   const DOMAIN = "ha_assist_skills";
-  // Temporary instrumentation while this lands on vm106: answers where the
-  // stamp dies — did the handler run, did it stamp, and did the row hold it.
-  // Remove once the behaviour is confirmed.
-  const DEBUG = true;
-  const debug = (what, data) => {
-    if (DEBUG) {
-      console.info("[gsn]", what, data);
-    }
-  };
   const ACTION_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
   // Mirrors model.tool_name: every dot becomes a double underscore.
@@ -130,7 +121,6 @@
     style.setAttribute("data-gsn-style", "");
     style.textContent = GSN_STYLE;
     root.appendChild(style);
-    debug("header lowered", {});
   };
 
   const plantInShadows = (host) => {
@@ -163,7 +153,6 @@
       tries++;
       const form = findForm(host);
       if (form && ourSchema(form.step && form.step.data_schema)) {
-        debug("dialog decorated", { planted: plantInShadows(host) });
         for (const delay of [300, 800, 1500]) {
           setTimeout(() => plantInShadows(host), delay);
         }
@@ -219,27 +208,11 @@
       }
     }
     if (decorated) {
-      debug("dialog decorated (poll)", { hosts: hosts.length, planted: decorated });
     }
   };
   pollFlow();
   setInterval(pollFlow, 1000);
 
-  // After the parent handler has run, ask the row itself what it holds: the
-  // answer distinguishes "my stamp never reached itemChanged" from "the row
-  // holds the alias and something downstream repaints the header".
-  const verify = (row, intended) => {
-    if (!DEBUG) {
-      return;
-    }
-    setTimeout(() => {
-      debug("verify", {
-        intended,
-        rowAction: row && row.action && row.action.action,
-        rowAlias: row && row.action && row.action.alias,
-      });
-    }, 150);
-  };
 
   window.addEventListener(
     "value-changed",
@@ -250,19 +223,11 @@
       // Logged before any gate: if an event from a row exists, we must see it
       // — with the gate inputs, so a failing gate is visible, not silent.
       if (row) {
-        debug("row event", {
-          schemaHit: ourSchema(form && form.step && form.step.data_schema),
-          source: path[0] && path[0].tagName,
-        });
       }
       if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }
       lowerHeader(row);
-      debug("dialog event", {
-        source: path[0] && path[0].tagName,
-        value: ev.detail && ev.detail.value,
-      });
 
       // Only events the row itself or its editor dispatch. Inner form-field
       // events (from the action's parameter UI) are also visible to capture —
@@ -273,7 +238,6 @@
         path[0] !== row &&
         path[0].tagName !== "HA-AUTOMATION-ACTION-EDITOR"
       ) {
-        debug("ignored: not a whole-row source", {});
         return;
       }
 
@@ -284,7 +248,6 @@
         typeof value.action !== "string" ||
         !ACTION_RE.test(value.action)
       ) {
-        debug("ignored: no valid action in value", {});
         return;
       }
 
@@ -302,21 +265,16 @@
         const lower = String(value.alias).toLowerCase();
         if (lower !== value.alias) {
           value.alias = lower;
-          debug("lowercased alias", { to: lower });
         }
         if (previous && value.alias === canonical(previous)) {
           value.alias = name;
-          debug("followed re-picked action", { to: name });
         }
         known.set(row, value.action);
-        verify(row, value.alias);
         return;
       }
 
       value.alias = name;
-      debug("stamped canonical name", { to: name });
       known.set(row, value.action);
-      verify(row, name);
     },
     { capture: true }
   );
