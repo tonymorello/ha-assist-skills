@@ -173,11 +173,31 @@
         }
       }
     }
-    // The flow host attaches inside <home-assistant>, not as a child of
-    // body (observed live on vm106: path body/home-assistant/
-    // dialog-data-entry-flow) — a body-direct observer never sees it, so
-    // the observation is subtree-wide, filtered to the flow host itself.
+    // Kept for a dialog host that ever attaches fresh; in practice the host
+    // is persistent — see below.
   }).observe(document.body, { childList: true, subtree: true });
+
+  // The flow host is persistent: it sits inside <home-assistant> from page
+  // load and is reused for every dialog — opening one changes no node
+  // anywhere an observer sees (observed live on vm106: neither the subtree
+  // observer nor the row's connect callback ever fired). So ask the host
+  // directly on a slow tick: one querySelector per second, its shadow walk
+  // only ever runs when a form is present; planting is idempotent per root.
+  const pollFlow = () => {
+    const host = document.querySelector("dialog-data-entry-flow");
+    if (!host) {
+      return;
+    }
+    const form = findForm(host);
+    if (form && ourSchema(form.step && form.step.data_schema)) {
+      const planted = plantInShadows(host);
+      if (planted) {
+        debug("dialog decorated (poll)", { planted });
+      }
+    }
+  };
+  pollFlow();
+  setInterval(pollFlow, 1000);
 
   // After the parent handler has run, ask the row itself what it holds: the
   // answer distinguishes "my stamp never reached itemChanged" from "the row

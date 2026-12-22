@@ -222,19 +222,18 @@ Display: core paints the row header with `capitalizeFirstLetter` over whatever
 the alias holds (`ha-automation-action-row.ts` render), so a stored lowercase
 name still shows capitalized. The fix is **parent-side** (Tony's):
 `text-transform` is an inherited property and inheritance crosses shadow
-boundaries, so a subtree-wide `MutationObserver` on `document.body` — filtered
-to `dialog-data-entry-flow` hosts, which attach inside `<home-assistant>`, NOT
-as children of body (observed live: path
-`body/home-assistant/dialog-data-entry-flow`; a body-direct observer never
-fires) — matches our schema fingerprint inside one and plants three rules — on
-the row host, on `h3[slot="header"]`, and on `::slotted([slot='header'])` —
-into every shadow root inside that dialog. No row cooperation, no lifecycle
-hook: a wrapped connect hook was tried first — the wrap verifiably sat on the
-live class yet never ran (console snippet, vm106) — and the design must not
-depend on it. Scoped to those selectors: labels, prose and other dialogs keep
-core's look. The dialog renders asynchronously, so the attempt chain retries
-briefly until the schema is present, then plants again while box contents
-render.
+boundaries, so rules planted in the dialog host's shadow roots reach the rows
+without their cooperation. The trigger is a slow poll of the host:
+`dialog-data-entry-flow` is **persistent** inside `<home-assistant>` (path
+`body/home-assistant/dialog-data-entry-flow`, present from page load, reused
+for every dialog) — opening one mutates nothing any observer sees, and neither
+a body/subtree `MutationObserver` nor a wrapped row connect hook ever fired
+(verified live). When the host carries our schema fingerprint, three rules —
+on the row host, on `h3[slot="header"]`, and on `::slotted([slot='header'])`
+— are planted into every shadow root inside it, idempotent per root. Scoped
+to those selectors: labels, prose and other dialogs keep core's look; a flow
+that happens to reuse the same host with action rows would share the styling,
+which is accepted.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
