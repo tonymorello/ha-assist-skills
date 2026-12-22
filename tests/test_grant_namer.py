@@ -90,9 +90,12 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # path body/home-assistant/dialog-data-entry-flow; opening a dialog
     # mutates nothing any observer sees — neither the body observer nor the
     # row's connect callback ever fired), so a slow targeted poll of the
-    # host is the real trigger.
-    assert 'document.querySelector("dialog-data-entry-flow")' in source
+    # host is the real trigger — and it must scan EVERY host, since a stale
+    # empty one must not shadow the live dialog.
+    assert 'document.querySelectorAll("dialog-data-entry-flow")' in source
     assert "setInterval(pollFlow, 1000)" in source
+    # Proven path kept: gated row events decorate the row's own shadow too.
+    assert "lowerHeader(row)" in source
     # Scoped: the attempt chain runs only when our schema fingerprint hits.
     assert "ourSchema(form.step && form.step.data_schema)" in source
     # The dead row-lifecycle hook must not come back.

@@ -118,6 +118,21 @@
     return hit;
   };
 
+  // Per-row decoration: proven to work live (vm106), so gated row events
+  // plant the rule directly in the row's own shadow, without waiting for
+  // the poll's next tick.
+  const lowerHeader = (row) => {
+    const root = row.shadowRoot;
+    if (!root || root.querySelector("[data-gsn-style]")) {
+      return;
+    }
+    const style = document.createElement("style");
+    style.setAttribute("data-gsn-style", "");
+    style.textContent = GSN_STYLE;
+    root.appendChild(style);
+    debug("header lowered", {});
+  };
+
   const plantInShadows = (host) => {
     let planted = 0;
     forEachShadow(host.shadowRoot ?? host, (r) => {
@@ -180,20 +195,24 @@
   // The flow host is persistent: it sits inside <home-assistant> from page
   // load and is reused for every dialog — opening one changes no node
   // anywhere an observer sees (observed live on vm106: neither the subtree
-  // observer nor the row's connect callback ever fired). So ask the host
-  // directly on a slow tick: one querySelector per second, its shadow walk
-  // only ever runs when a form is present; planting is idempotent per root.
+  // observer nor the row's connect callback ever fired). So ask the hosts
+  // directly on a slow tick: scan every dialog-data-entry-flow element (a
+  // stale empty one must not shadow the live one), walk only their shadows,
+  // plant idempotently.
   const pollFlow = () => {
-    const host = document.querySelector("dialog-data-entry-flow");
-    if (!host) {
+    const hosts = document.querySelectorAll("dialog-data-entry-flow");
+    if (!hosts.length) {
       return;
     }
-    const form = findForm(host);
-    if (form && ourSchema(form.step && form.step.data_schema)) {
-      const planted = plantInShadows(host);
-      if (planted) {
-        debug("dialog decorated (poll)", { planted });
+    let decorated = 0;
+    for (const host of hosts) {
+      const form = findForm(host);
+      if (form && ourSchema(form.step && form.step.data_schema)) {
+        decorated += plantInShadows(host);
       }
+    }
+    if (decorated) {
+      debug("dialog decorated (poll)", { hosts: hosts.length, planted: decorated });
     }
   };
   pollFlow();
@@ -232,6 +251,7 @@
       if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }
+      lowerHeader(row);
       debug("dialog event", {
         source: path[0] && path[0].tagName,
         value: ev.detail && ev.detail.value,
