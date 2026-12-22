@@ -123,28 +123,36 @@ read-only path produces. Enabling core's admin API instead would give an assista
 every action in the registry, and would fail the whole turn for a non-admin caller
 because `requires_admin` is checked on the *merged* API.
 
-So a skill grants the action it needs. The capability step is Home Assistant's own
+So a skill grants the action it needs. The grants box is Home Assistant's own
 `ActionSelector` over every action the system knows: searchable by name or by
 target, showing the action's real fields with their real controls. Nothing is typed
 about a capability — no name, no description, no parameter list, and therefore
 nothing to keep in sync when an integration changes its action.
 
-The dialog asks for the picks **before** the text. A procedure names its capability
-by the name the assistant is offered — `weather.get_forecasts` becomes
-`weather__get_forecasts` — and a name written before the pick is a tool nothing will
-ever offer. Neither step can correct that in the other's words, so the order is the
-fix, and the names the current picks produce appear under the procedure field, as a list
-under its own heading — a list is scanned, a sentence about names is read:
+The dialog is one screen: the skill's text, with the picker in a collapsed box
+below it (`data_entry_flow.section(..., {"collapsed": True})` — Home Assistant's
+own expandable section, the same control integrations use for advanced options).
+A picker step before the writing step was the earlier shape, on the reasoning
+that a name cannot be known before its pick; what replaced it is the naming
+rule: a grant becomes a tool named for the domain and method in one fixed
+spelling (`weather.get_forecasts` becomes `weather__get_forecasts`), stated in
+the box. The reference line under the procedure field still prints the exact
+names wherever the flow knows them — an edit's stored grants, or a refused
+submit's picks — as a list under its own heading (a list is scanned, a sentence
+about names is read):
 
 ```
 Defined tool names:
 - weather__get_forecasts.
 ```
 
-The block is shown on every render of that screen, including a refused submit, and a
-skill that grants nothing says so on one line rather than showing an empty list. The edit
-dialog opens on the picks as well; that first screen carries the skill's identifier,
-because it is the only thing there naming which skill is being edited.
+Where nothing is picked yet it states the rule instead of an empty list. This is
+the trade the collapsed box makes knowingly: a core form cannot re-render while
+the author types, so a fresh pick's name appears after the save rather than as
+it is made. A procedure that names something the picks cannot produce is still
+caught — one submit, refusal, picks and reasons all still on screen. An edit
+opens on the whole row, its identifier in the description, because one form
+now holds both halves.
 
 A field's helper text is read by the frontend as
 `config_subentries.<type>.step.<step_id>.**data_description**.<field>` — singular
@@ -319,7 +327,7 @@ changes — `model.parse_bundle` is already the only reader.
 - **B5 — flatten.** Done in code, awaiting a live pass: the `skill_set` type is
   gone, skills are subentries of the entry, one API per entry, and the
   migration/orphan bookkeeping above replaces the rules that tracked sets.
-- **B6 — granted actions.** Done in code: the capability step as core's own action
+- **B6 — granted actions.** Done in code: the grants box as core's own action
   picker, the action stored with whatever the author filled in and those values
   pinned — absent from the parameters and stated in the description — tools built at
   prompt time from the registry's cached description, and the index printing each
@@ -432,9 +440,10 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-181 tests pass locally; the flow steps are driven directly, including the swapped
-order and the reference block under the procedure field, and the strings guards
-assert the key the frontend reads and that no value carries a literal brace.
+180 tests pass locally; the flow is driven directly, including the single-screen
+form, the collapsed box, and the reference block under the procedure field, and
+the strings guards assert the keys the frontend reads (including `sections.*`)
+and that no value carries a literal brace.
 
 Verified live, end to end (Tony's trace, 2026-12-18T22:51:32Z → 22:51:49Z,
 conversation `01MA5NMYBD4JT9YD7FBP0XB2RH`, office satellite): "What's the forecast
@@ -450,15 +459,16 @@ the target, not the horizon. Trimming to N hours is a script, which is the path 
 design already points at for derived or multi-step capability.
 
 Unverified, in order of importance:
-- the names block as a list has not been seen in a browser (the helper text itself
-  is proven to render — an `MALFORMED_ARGUMENT` from an earlier release was visible
-  on screen, which is how the key bug was found);
+- the merged form as rendered: the names block and the collapsed box have not
+  been seen in a browser (the helper text itself is proven to render — an
+  `MALFORMED_ARGUMENT` from an earlier release was visible on screen, which is
+  how the key bug was found);
 - `read_only` for a grant-only tool, which has no author to ask;
 - two bundles pinning one action to different targets: core merges tools by equality,
   so one pin would survive. Not exercised.
 
 Deployed to VM106 as 0.5.9, hash-verified file for file. Stored rows are untouched
-by the reordered dialog: nothing in a row says which order wrote it, and the edit
-prefills both screens from what is stored.
+by the merged dialog: nothing in a row says which dialog wrote it, and the edit
+opens on the whole row from what is stored.
 
 Nothing is pushed: Git has no remote, and Gitea is Tony's call.

@@ -23,7 +23,6 @@ from homeassistant.helpers import config_validation as cv
 from ha_assist_skills.config_flow import (
     AssistSkillsConfigFlow,
     _BUNDLE_SCHEMA,
-    _CAPABILITY_SCHEMA,
     _SKILL_SCHEMA,
 )
 from ha_assist_skills.model import stored_slug
@@ -73,11 +72,15 @@ def test_the_bundle_form_asks_for_one_name():
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_skill_form_has_its_three_fields_and_nothing_else():
-    """Capabilities are authored on the next step, so this form is only the skill."""
+def test_the_skill_form_has_its_three_fields_and_a_collapsed_box():
+    """One screen: what the skill says, and the grants behind an expandable box.
+
+    The box is collapsed by default — capabilities are the author's last
+    decision, not the first thing the dialog shows.
+    """
     fields = as_the_frontend_sees(_SKILL_SCHEMA)
-    assert [f["name"] for f in fields] == ["name", "description", "body"]
-    assert [f["required"] for f in fields] == [True, True, True]
+    assert [f["name"] for f in fields] == ["name", "description", "body", "capabilities"]
+    assert [f["required"] for f in fields[:3]] == [True, True, True]
     assert fields[0]["type"] == "string"
     assert fields[1]["type"] == "string"
 
@@ -85,6 +88,17 @@ def test_the_skill_form_has_its_three_fields_and_nothing_else():
     # template editor completes entity ids and validates the Jinja while typing,
     # which is the only editor in 2026.12 that knows about entities.
     assert fields[2]["selector"]["template"] == {}
+
+    # The box is Home Assistant's expandable section, closed, holding its own
+    # searchable picker over the action registry: it serializes as `{}` because
+    # everything it offers — every action, its fields, its targets — comes from
+    # the registry, not from our schema.
+    box = fields[3]
+    assert box["optional"] is True
+    assert box["type"] == "expandable"
+    assert box["expanded"] is False
+    assert [f["name"] for f in box["schema"]] == ["actions"]
+    assert box["schema"][0]["selector"]["action"] == {}
 
 
 def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():
@@ -133,30 +147,30 @@ def test_reading_a_stored_slug_is_the_same_derivation_the_form_uses():
     assert stored_slug(skill_dict("Weather Forecast")) == "weather-forecast"
 
 
-def test_the_capability_step_reaches_the_browser_as_the_actions_picker():
-    """One field, and it is Home Assistant's own picker: it serializes as `{}`
-    because everything it offers — every action, its fields, its targets — comes
-    from the registry, not from our schema. A skill that grants nothing submits
-    nothing."""
-    fields = as_the_frontend_sees(_CAPABILITY_SCHEMA)
-    assert [f["name"] for f in fields] == ["actions"]
-    assert [f["optional"] for f in fields] == [True]
-    assert fields[0]["selector"]["action"] == {}
-
-
-def test_the_picker_passes_its_sequence_through_unchanged():
+def test_the_box_passes_its_sequence_through_unchanged():
     """`ActionSelector` validates nothing of the block and rewrites nothing — it is
     the browser-side picker, and the value arrives as written. That is why the
     step reads the id out of the block and refuses what is not one
     (test_flow_steps): the schema cannot do it."""
-    accepted = validate_through_the_field(_CAPABILITY_SCHEMA, {})
-    assert accepted == {}
+    accepted = validate_through_the_field(
+        _SKILL_SCHEMA, {"name": "N", "description": "d", "body": "b"}
+    )
+    assert accepted.get("capabilities", {}) == {}
 
     picked = validate_through_the_field(
-        _CAPABILITY_SCHEMA,
-        {"actions": [{"action": "weather.get_forecasts", "data": {"type": "hourly"}}]},
+        _SKILL_SCHEMA,
+        {
+            "name": "N",
+            "description": "d",
+            "body": "b",
+            "capabilities": {
+                "actions": [{"action": "weather.get_forecasts", "data": {"type": "hourly"}}]
+            },
+        },
     )
-    assert picked["actions"] == [{"action": "weather.get_forecasts", "data": {"type": "hourly"}}]
+    assert picked["capabilities"]["actions"] == [
+        {"action": "weather.get_forecasts", "data": {"type": "hourly"}}
+    ]
 
 
 def test_the_skill_step_no_longer_takes_the_tools_field():

@@ -94,6 +94,17 @@ def test_the_form_fields_are_all_described():
         assert form.get("data_description"), f"skill/{step}"
         for field in form["data"]:
             assert form["data_description"][field].strip(), f"skill/{step}: {field}"
+        # Collapsed sections: the box's heading, its helper, and every field
+        # inside are keys the dialog reads under `sections.<name>`; a field
+        # without text renders as a blank behind a chevron nobody can name.
+        for section_name, section_form in (form.get("sections") or {}).items():
+            assert section_form["name"].strip(), f"skill/{step}.{section_name}"
+            assert section_form["description"].strip(), f"skill/{step}.{section_name}"
+            assert section_form["data"], f"skill/{step}.{section_name}"
+            for field in section_form["data"]:
+                assert section_form["data_description"][field].strip(), (
+                    f"skill/{step}.{section_name}: {field}"
+                )
 
     bundle_form = strings()["config"]["step"]["user"]
     assert bundle_form["title"]

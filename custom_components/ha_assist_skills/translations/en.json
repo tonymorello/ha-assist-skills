@@ -26,26 +26,6 @@
       },
       "step": {
         "user": {
-          "title": "What this skill may call",
-          "description": "Optional; most skills need nothing here. Add an action only when the assistant cannot reach it already. Anything you fill in is decided and taken off what the assistant may supply.",
-          "data": {
-            "actions": "Actions this skill may call"
-          },
-          "data_description": {
-            "actions": "Each action becomes a tool named after it (`weather.get_forecasts` becomes `weather__get_forecasts`). At most 8 actions per skill; a second skill cannot grant one the bundle already has. Multi-step capability is a script."
-          }
-        },
-        "reconfigure": {
-          "title": "Edit what this skill may call",
-          "description": "You are editing {slug}. Its name, description and procedure come next.",
-          "data": {
-            "actions": "Actions this skill may call"
-          },
-          "data_description": {
-            "actions": "Shown as you left them. Removing one takes it out of the assistant's tools. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
-          }
-        },
-        "details": {
           "title": "Write the skill",
           "description": "The name and description are shown to the assistant every turn — that is what it routes on. The procedure is read only when it picks this skill.",
           "data": {
@@ -57,6 +37,44 @@
             "name": "Up to 64 characters. What the assistant calls it.",
             "description": "Up to 200 characters: the situation this skill covers.",
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters.\n{names}"
+          },
+          "sections": {
+            "capabilities": {
+              "name": "Actions this skill may call",
+              "description": "Optional; most skills need nothing here. Add an action only when the assistant cannot reach it already.",
+              "data": {
+                "actions": "Actions"
+              },
+              "data_description": {
+                "actions": "Home Assistant's own action picker: search an action, choose a target, add it. Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts; that is the spelling the procedure must use. Anything you fill in is decided and taken off what the assistant may supply. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
+              }
+            }
+          }
+        },
+        "reconfigure": {
+          "title": "Edit the skill",
+          "description": "You are editing {slug}.",
+          "data": {
+            "name": "Skill name",
+            "description": "When to use it",
+            "body": "Procedure"
+          },
+          "data_description": {
+            "name": "Up to 64 characters. What the assistant calls it.",
+            "description": "Up to 200 characters: the situation this skill covers.",
+            "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters.\n{names}"
+          },
+          "sections": {
+            "capabilities": {
+              "name": "Actions this skill may call",
+              "description": "Shown as you left them. Removing one takes it out of the assistant's tools.",
+              "data": {
+                "actions": "Actions"
+              },
+              "data_description": {
+                "actions": "Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
+              }
+            }
           }
         }
       },

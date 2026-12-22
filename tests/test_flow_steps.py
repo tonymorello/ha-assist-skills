@@ -21,6 +21,7 @@ import pytest
 from conftest import FakeEntry, make_skill
 
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.data_entry_flow import section
 
 from ha_assist_skills import config_flow as flow_module
 
@@ -207,10 +208,9 @@ def test_editing_a_skill_does_not_take_its_own_slug_as_a_conflict():
     assert result["type"] == "abort"
 
 
-def test_an_edit_walks_from_the_picks_to_the_writing_screen(registry):
-    """The dialog opens on what the skill may call and ends on its text; both
-    screens open on what the row holds, because either could be the one the
-    author came to change."""
+def test_an_edit_opens_on_the_whole_skill(registry):
+    """One form, opened on everything the row holds: either half could be the
+    one the author came to change."""
     entry = FakeEntry(
         {
             "k1": make_skill(
@@ -224,27 +224,26 @@ def test_an_edit_walks_from_the_picks_to_the_writing_screen(registry):
     )
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
 
-    picks = asyncio.run(flow.async_step_reconfigure(None))
-    # The picker screen is the first thing shown, so it carries the identifier —
-    # it is the only thing naming which skill is being edited.
-    assert picks["description_placeholders"]["slug"] == "weather-today"
-
-    writing = asyncio.run(flow.async_step_reconfigure({"actions": []}))
-    assert writing["step_id"] == "details"
+    shown = asyncio.run(flow.async_step_reconfigure(None))
+    # The merged form names which skill is being edited, and prints the names
+    # the row already grants as the reference the edit writes against.
+    assert shown["description_placeholders"]["slug"] == "weather-today"
+    assert shown["description_placeholders"]["names"] == (
+        "Defined tool names:\n- weather__get_forecasts."
+    )
     # Core sets a prefill as `suggested_value` in the marker's description
     # (data_entry_flow.add_suggested_values_to_schema), not as a default.
-    assert prefill_of(writing) == {
+    assert prefill_of(shown) == {
         "name": "Weather Today",
         "description": "d",
         "body": "old procedure",
+        "capabilities.actions": [{"action": "weather.get_forecasts"}],
     }
 
 
 def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was(registry):
     entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
-    flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-    asyncio.run(flow.async_step_reconfigure({"actions": []}))
-    result = asyncio.run(flow.async_step_details({**GOOD, CONF_BODY: "   "}))
+    result = edit_skill(entry, "k1", skill={**GOOD, CONF_BODY: "   "})
 
     assert result["type"] == "form"
     assert result["errors"] == {"base": "body_required"}
@@ -253,10 +252,10 @@ def test_an_edit_with_a_bad_value_leaves_the_row_as_it_was(registry):
 
 # --- a skill declaring a capability -------------------------------------------
 #
-# The capabilities step. A grant is picked from Home Assistant's own picker and
-# nothing about it is typed — so what these checks cover is that the action is
-# stored with whatever was filled in while picking it (that being what the picker
-# shows again on an edit, and what the tool is called with), that the registry's
+# The grants box. A grant is picked from Home Assistant's own picker and nothing
+# about it is typed — so what these checks cover is that the action is stored
+# with whatever was filled in while picking it (that being what the picker shows
+# again on an edit, and what the tool is called with), that the registry's
 # silence about an action stops it being stored, and that an edit starts from what
 # the row already grants.
 #
@@ -289,79 +288,86 @@ PICKED = [
 
 
 async def _add(entry: FakeEntry, skill: dict, capabilities: dict):
-    """Walk the dialog as it runs: pick what it may call, then write it."""
+    """Walk the dialog as it runs: one screen, one submit."""
     flow = skill_flow(entry)
-    first = await flow.async_step_user(capabilities)
-    if first["type"] != "form" or first["step_id"] != "details":
-        return first
-    return await flow.async_step_details(skill)
+    submitted = dict(skill)
+    submitted["capabilities"] = capabilities
+    return await flow.async_step_user(submitted)
 
 
 def add_skill(entry: FakeEntry, *, skill: dict = GOOD, grants: object = None):
-    return asyncio.run(_add(entry, skill, {"actions": grants}))
+    return asyncio.run(_add(entry, skill, {"actions": grants or []}))
 
 
 async def _edit(entry: FakeEntry, subentry_id: str, skill: dict, capabilities: dict):
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id=subentry_id)
-    first = await flow.async_step_reconfigure(capabilities)
-    if first["type"] != "form" or first["step_id"] != "details":
-        return first
-    return await flow.async_step_details(skill)
+    submitted = dict(skill)
+    submitted["capabilities"] = capabilities
+    return await flow.async_step_reconfigure(submitted)
 
 
 def edit_skill(entry: FakeEntry, subentry_id: str, *, skill: dict = GOOD, grants: object = None):
-    return asyncio.run(_edit(entry, subentry_id, skill, {"actions": grants}))
+    return asyncio.run(_edit(entry, subentry_id, skill, {"actions": grants or []}))
 
 
 async def _refused_details(entry: FakeEntry, skill: dict):
-    """The writing step on its own: the picker is passed an empty pick, so what
-    comes back is the refusal from the field the author got wrong."""
-    flow = skill_flow(entry)
-    await flow.async_step_user({"actions": []})
-    return await flow.async_step_details(skill)
+    """One submit with an empty box: what comes back is the refusal from the
+    field the author got wrong."""
+    return await skill_flow(entry).async_step_user({**skill, "capabilities": {"actions": []}})
 
 
 def prefill_of(result) -> dict:
     """What the dialog would put in the boxes: core stores a prefill as
-    `suggested_value` on the field's description."""
-    return {
-        str(key): (key.description or {}).get("suggested_value")
-        for key in result["data_schema"].schema
-    }
+    `suggested_value` on the field's description. Fields inside a section are
+    keyed by their path, `capabilities.actions`."""
+    flat: dict[str, object] = {}
+    for key, val in result["data_schema"].schema.items():
+        if isinstance(val, section):
+            for inner in val.schema.schema:
+                flat[f"{key}.{inner}"] = (inner.description or {}).get("suggested_value")
+        else:
+            flat[str(key)] = (key.description or {}).get("suggested_value")
+    return flat
 
 
-def test_the_picker_hands_over_to_the_writing_step(registry):
-    entry = FakeEntry({})
-    result = asyncio.run(skill_flow(entry).async_step_user({"actions": []}))
+def test_the_form_renders_the_writing_with_a_collapsed_box(registry):
+    """A new skill opens on the procedure, with the grants behind a closed box
+    and nothing prefilled."""
+    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
     assert result["type"] == "form"
-    assert result["step_id"] == "details"
-    # A new skill starts with nothing written and nothing picked.
+    assert result["step_id"] == "user"
     assert set(prefill_of(result).values()) == {None}
 
 
-def test_the_writing_screen_names_what_was_picked(registry):
-    """The procedure is written against the names the assistant is offered. The
-    picker's ids are not those names — `weather.get_forecasts` is offered as
-    `weather__get_forecasts` — so the spelling is shown where it is needed."""
-    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user({"actions": PICKED}))
-    assert result["description_placeholders"]["names"] == (
-        "Defined tool names:\n- weather__get_forecasts."
+def test_the_box_is_closed(registry):
+    """The collapsed flag is what renders it as an expandable box; open by
+    default it would be the first screen again."""
+    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
+    box = next(
+        val for val in result["data_schema"].schema.values() if isinstance(val, section)
     )
+    assert box.options["collapsed"] is True
 
 
-def test_a_skill_with_no_picks_says_so_on_the_writing_screen(registry):
+def test_nothing_picked_yet_states_the_naming_rule(registry):
     """Naming an action that was never granted is the mistake a procedure makes
-    silently; the empty case has to say so rather than print an empty list."""
-    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user({"actions": []}))
-    assert result["description_placeholders"]["names"].startswith("Defined tool names: none")
+    silently; with nothing picked the reference line states the rule rather than
+    print an empty list."""
+    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
+    names = result["description_placeholders"]["names"]
+    assert names.startswith("Defined tool names: none yet")
+    assert "weather__get_forecasts" in names
 
 
-def test_a_refused_writing_step_still_names_the_picks(registry):
+def test_a_refused_submit_names_the_picks(registry):
     """The reference line is there to be read while writing, so a refused submit
-    must not take it away with the rest of the form."""
-    flow = skill_flow(FakeEntry({}))
-    asyncio.run(flow.async_step_user({"actions": PICKED}))
-    result = asyncio.run(flow.async_step_details({**GOOD, CONF_BODY: "   "}))
+    must not take it away with the rest of the form: the picks it was given are
+    shown under their tool names."""
+    result = asyncio.run(
+        skill_flow(FakeEntry({})).async_step_user(
+            {**GOOD, CONF_BODY: "   ", "capabilities": {"actions": PICKED}}
+        )
+    )
     assert result["errors"] == {"base": "body_required"}
     assert result["description_placeholders"]["names"] == (
         "Defined tool names:\n- weather__get_forecasts."
@@ -466,9 +472,9 @@ def test_an_edit_starts_from_the_stored_grants(registry):
     entry = FakeEntry({"k1": make_skill("k1", "Weather Today", actions=["weather.get_forecasts"])})
 
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-    assert prefill_of(asyncio.run(flow.async_step_reconfigure(None)))["actions"] == [
-        {"action": "weather.get_forecasts"}
-    ]
+    assert prefill_of(asyncio.run(flow.async_step_reconfigure(None)))[
+        "capabilities.actions"
+    ] == [{"action": "weather.get_forecasts"}]
 
 
 def test_an_edit_shows_the_target_that_was_chosen(registry):
@@ -495,7 +501,9 @@ def test_an_edit_shows_the_target_that_was_chosen(registry):
     )
 
     flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-    assert prefill_of(asyncio.run(flow.async_step_reconfigure(None)))["actions"] == [
+    assert prefill_of(asyncio.run(flow.async_step_reconfigure(None)))[
+        "capabilities.actions"
+    ] == [
         {
             "action": "weather.get_forecasts",
             "data": {"type": "twice_daily"},
@@ -510,15 +518,16 @@ def test_the_picker_shape_survives_the_round_trip(registry):
 
     async def run():
         flow = skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1")
-        shown = prefill_of(await flow.async_step_reconfigure(None))["actions"]
+        shown = prefill_of(await flow.async_step_reconfigure(None))["capabilities.actions"]
         assert [g.action for g in validate_grants(shown, {})[0]] == ["weather.get_forecasts"]
         # The editor adds a second action to what it was shown, fields and all.
         picked = [
             {"action": "weather.get_forecasts"},
             {"action": "light.turn_on", "data": {"brightness": 40}},
         ]
-        assert (await flow.async_step_reconfigure({"actions": picked}))["step_id"] == "details"
-        return await flow.async_step_details(GOOD)
+        return await flow.async_step_reconfigure(
+            {**GOOD, "capabilities": {"actions": picked}}
+        )
 
     result = asyncio.run(run())
     assert result["type"] == "abort"
