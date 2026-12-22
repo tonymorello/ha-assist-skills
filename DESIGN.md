@@ -578,4 +578,6 @@ Deployed to VM106 as 0.5.9, hash-verified file for file. Stored rows are untouch
 by the merged dialog: nothing in a row says which dialog wrote it, and the edit
 opens on the whole row from what is stored.
 
-Nothing is pushed: Git has no remote, and Gitea is Tony's call.
+Publishing: GitHub, decided 2026-12-22 (`tonymorello/ha-assist-skills`, public)
+with `hacs.json` and the house badge pattern; release 0.6.0. Nothing is pushed
+yet — the push is Tony's go.

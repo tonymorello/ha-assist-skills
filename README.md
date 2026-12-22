@@ -1,4 +1,7 @@
-# ha-assist-skills
+# Assist Skills for Home Assistant
+
+[![Add this integration via HACS in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tonymorello&repository=ha-assist-skills&category=integration)
+[![Configure this integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ha_assist_skills)
 
 Procedural knowledge for Home Assistant conversation assistants: **bundles of
 skills**, each a group of procedures an assistant can be given. A skill is a
