@@ -303,7 +303,9 @@ class SkillSubentryFlow(_RefusingFlow):
         them. Read live from stored rows; the mirror cannot drift."""
         names: list[str] = []
         for entry in self.hass.config_entries.async_entries(DOMAIN):
-            if entry.disabled:
+            # ConfigEntry carries `disabled_by`, not a `disabled` flag: any
+            # reason at all means the bundle offers nothing.
+            if entry.disabled_by is not None:
                 continue
             for sub in entry.subentries.values():
                 if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:

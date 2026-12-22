@@ -91,7 +91,7 @@ class FakeEntry:
         self.subentries = dict(subentries or {})
         self.title = title
         self.data = dict(data or {})
-        self.disabled = False
+        self.disabled_by = None
 
 
 def replace_row(row: FakeSubentry, *, title: str | None = None, **changes: Any) -> FakeSubentry:

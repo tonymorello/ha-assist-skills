@@ -388,7 +388,7 @@ def test_a_disabled_bundle_offers_no_tools(registry):
     entry = FakeEntry(
         {"k1": make_skill("k1", "Lights", actions=[{"action": "light.turn_on"}])}
     )
-    entry.disabled = True
+    entry.disabled_by = "user"
     result = asyncio.run(skill_flow(entry).async_step_user(None))
     assert "available" not in field_keys(result)
 
