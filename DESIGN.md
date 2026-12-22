@@ -201,10 +201,13 @@ live), and inner form-field events are ignored by requiring the dispatch source
 previous block's `alias` (a config key, `ACTION_ROW_CONFIG_KEYS`) into its
 event, so only the two sources that carry the whole row may be stamped. The
 script acts only when the composed path contains a `step-flow-form` whose
-**step `handler`** is ours — never the form's `domain` property: a subentry
-flow passes `[entry_id, subentry_type]` there (`dialog-data-entry-flow.ts:469`
-prefers `_params.domain` over the handler), which silently failed every gate
-until observed live. A `ha-automation-action-row` must also be in the path:
+**step `data_schema` is our skill form** — a `capabilities` section carrying
+an `actions` action-selector, which `config_flow._SKILL_SCHEMA` authors by
+construction. Neither `domain` nor `step.handler` identifies the flow: a
+subentry flow passes `[entry_id, subentry_type]` into both
+(`dialog-data-entry-flow.ts:469` prefers `_params.domain` over the handler),
+which silently failed every gate until observed live. A
+`ha-automation-action-row` must also be in the path:
 automations, scripts, and every other flow are untouched. A row whose action is a `domain.service` with
 no alias gets `alias: domain__service`; an author's hand-set name is never
 overwritten, and a name equal to this script's own derivation of the previous

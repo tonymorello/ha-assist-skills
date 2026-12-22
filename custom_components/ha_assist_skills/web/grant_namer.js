@@ -14,9 +14,10 @@
  * `value-changed` events — fired composed, they cross shadow boundaries, and
  * must be observed in the CAPTURE phase because the parent row handler stops
  * propagation — and acts only inside this integration's own config dialogs:
- * the composed path must contain a `step-flow-form` whose step `handler` is
- * `ha_assist_skills`. (The form's `domain` property is NOT the domain: a
- * subentry flow passes `[entry_id, subentry_type]` there.) That keeps
+ * the composed path must contain a `step-flow-form` whose step `data_schema`
+ * is our skill form (a `capabilities` section carrying an `actions`
+ * action-selector). Neither `domain` nor `handler` identifies the flow: in a
+ * subentry flow both arrive as `[entry_id, subentry_type]`. That keeps
  * automations, scripts, and every other flow untouched.
  *
  * Behaviour:
@@ -77,21 +78,39 @@
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
+      // The integration's own schema is the fingerprint: a `capabilities`
+      // section carrying an `actions` action-selector is ours by construction
+      // (_SKILL_SCHEMA). Neither `domain` nor `handler` works here: in a
+      // subentry flow both arrive as `[entry_id, subentry_type]` — observed
+      // live on vm106, which is why every earlier gate silently failed.
+      const ourSchema = (schema) => {
+        if (!schema) {
+          return false;
+        }
+        if (Array.isArray(schema)) {
+          const hit = schema.find(
+            ([key, sel]) => key === "capabilities" && sel && sel.type === "section"
+          );
+          if (hit && Array.isArray(hit[1].fields)) {
+            return hit[1].fields.some(
+              ([key, sel]) => key === "actions" && sel && sel.type === "action"
+            );
+          }
+        }
+        // Loose guard for a serialization difference, still only inside a
+        // dialog that holds one of our action rows.
+        const text = JSON.stringify(schema);
+        return text.includes('"capabilities"') && text.includes('"actions"');
+      };
       // Logged before any gate: if an event from a row exists, we must see it
-      // — with the chain, so a failing gate is visible, not silent.
+      // — with the gate inputs, so a failing gate is visible, not silent.
       if (row) {
         debug("row event", {
-          formFound: !!form,
-          handler: form && form.step && form.step.handler,
-          domain: form && form.domain,
+          schemaHit: ourSchema(form && form.step && form.step.data_schema),
           source: path[0] && path[0].tagName,
         });
       }
-      // The integration's domain lives on the step's `handler`. The `domain`
-      // property is NOT it: for a subentry flow the dialog passes
-      // `_params.domain`, which is `[entry_id, subentry_type]` — observed
-      // live on vm106, which is why matching `domain` never fired.
-      if (!row || !form || (form.step && form.step.handler) !== DOMAIN) {
+      if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }
       debug("dialog event", {
