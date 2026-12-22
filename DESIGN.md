@@ -228,9 +228,12 @@ without their cooperation. The trigger is a slow poll of the host:
 `body/home-assistant/dialog-data-entry-flow`, present from page load, reused
 for every dialog) — opening one mutates nothing any observer sees, and neither
 a body/subtree `MutationObserver` nor a wrapped row connect hook ever fired
-(verified live). When the host carries our schema fingerprint, three rules —
-on the row host, on `h3[slot="header"]`, and on `::slotted([slot='header'])`
-— are planted into every shadow root inside it, idempotent per root. Scoped
+(verified live). When the host carries our schema fingerprint, two rules —
+on the row host (inherited down into row shadows) and on `h3[slot="header"]`
+— are planted into every shadow root inside it, idempotent per root. Rows use
+`h3`, while `ha-form-expandable` slots a **div** for section titles, so a
+broad `::slotted([slot='header'])` rule lowercased "Grant tool usage" too
+(observed live; dropped). Scoped
 to those selectors: labels, prose and other dialogs keep core's look; a flow
 that happens to reuse the same host with action rows would share the styling,
 which is accepted.
