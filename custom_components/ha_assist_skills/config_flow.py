@@ -400,6 +400,12 @@ class SkillSubentryFlow(_RefusingFlow):
                     placeholders=self._reference(),
                 )
             used.add(name)
+            # Every row that saves carries its name: an unnamed row is stored
+            # under the canonical name it was offered, so the row itself shows
+            # what the assistant calls it, and changing it later is the same
+            # edit. The stored name is byte-identical to the fallback — an
+            # annotation of the derivation, not a departure from it.
+            grant.alias = name
 
         self._granted = grants
         return None

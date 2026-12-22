@@ -51,7 +51,9 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    procedure field, as they are after any refused submit. A row's menu can
    **Rename** it — the tool is then offered under that name, and the procedure
    must use it — and **Add note** adds to what the assistant reads about the
-   tool. Each skill is a row with Home Assistant's native edit and delete.
+   tool. An unnamed row is saved carrying that canonical name, so every row
+   shows what the assistant calls it. Each skill is a row with Home
+   Assistant's native edit and delete.
 3. Enable the bundle **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 

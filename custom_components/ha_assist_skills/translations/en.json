@@ -46,7 +46,7 @@
                 "actions": "Tools"
               },
               "data_description": {
-                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the assistant is offered: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is offered under its action's name: weather.get_forecasts becomes weather__get_forecasts."
+                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the tool is offered under: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives (weather.get_forecasts becomes weather__get_forecasts), so every row carries its name and Rename is always the edit to change it."
               }
             }
           }
@@ -72,7 +72,7 @@
                 "actions": "Tools"
               },
               "data_description": {
-                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the assistant is offered: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is offered under its action's name: weather.get_forecasts becomes weather__get_forecasts."
+                "actions": "Each row becomes one tool the assistant can call. Open the row's menu to Rename it — the name the tool is offered under: letters, digits, _ and -, up to 64 characters — or Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives (weather.get_forecasts becomes weather__get_forecasts), so every row carries its name and Rename is always the edit to change it."
               }
             }
           }

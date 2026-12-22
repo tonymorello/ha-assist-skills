@@ -169,7 +169,12 @@ name. An unnamed row keeps the derived name, and a stored alias that no longer
 reads as a name (a hand-edited config) falls back to the derived one — reading
 is forgiving where saving was strict. The block's other script mechanics
 (`enabled`, `response_variable`) are still dropped: `alias` and `note` survive
-because the author wrote them.
+because the author wrote them. Saving records the name either way: an unnamed
+row is stored with the canonical name as its alias, so the row itself shows
+what the assistant calls it and Rename is always the edit for it
+(Tony, 2026-12-22). The stored name is byte-identical to what the fallback
+would have produced — an annotation of the derivation, not a departure from
+it; rows written before carry no alias and keep reading through the fallback.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's

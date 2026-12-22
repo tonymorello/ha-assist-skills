@@ -385,6 +385,7 @@ def test_a_picked_action_is_stored_with_what_was_filled_in(registry):
     assert result["data"][CONF_ACTIONS] == [
         {
             "action": "weather.get_forecasts",
+            "alias": "weather__get_forecasts",
             "data": {"type": "twice_daily"},
             "target": {"entity_id": "weather.khky"},
         }
@@ -393,12 +394,13 @@ def test_a_picked_action_is_stored_with_what_was_filled_in(registry):
 
 
 def test_a_grant_written_as_plain_ids_is_stored_in_the_editors_shape(registry):
-    """Rows written before values were kept hold bare ids; an edit normalizes them
-    into what the editor reads, without inventing values for them."""
+    """Rows written before values were kept hold bare ids; an edit normalizes
+    them into what the editor reads — and gives each its canonical name, the
+    same one the fallback would produce."""
     result = add_skill(FakeEntry({}), grants=["light.turn_on", "weather.get_forecasts"])
     assert result["data"][CONF_ACTIONS] == [
-        {"action": "light.turn_on"},
-        {"action": "weather.get_forecasts"},
+        {"action": "light.turn_on", "alias": "light__turn_on"},
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"},
     ]
 
 
@@ -462,12 +464,15 @@ def test_a_rename_must_be_a_name_a_provider_accepts(registry):
         if alias:
             result = add_skill(FakeEntry({}), grants=submitted)
             assert result["errors"] == {"base": "tool_name_invalid"}, alias
-    # An empty rename is no rename: the derived name stands.
+    # An empty rename is no rename: the canonical name is stored, which is what
+    # the row would have been offered under anyway — now written down.
     result = add_skill(
         FakeEntry({}), grants=[{"action": "weather.get_forecasts", "alias": "  "}]
     )
     assert result["type"] == "create_entry"
-    assert result["data"][CONF_ACTIONS] == [{"action": "weather.get_forecasts"}]
+    assert result["data"][CONF_ACTIONS] == [
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"}
+    ]
 
 
 def test_two_rows_of_one_bundle_cannot_share_a_tool_name(registry):
@@ -550,7 +555,9 @@ def test_editing_a_row_is_not_a_collision_with_itself(registry):
     result = edit_skill(entry, "k1", grants=["weather.get_forecasts"])
 
     assert result["type"] == "abort"
-    assert entry.subentries["k1"].data[CONF_ACTIONS] == [{"action": "weather.get_forecasts"}]
+    assert entry.subentries["k1"].data[CONF_ACTIONS] == [
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"}
+    ]
 
 
 def test_an_edit_starts_from_the_stored_grants(registry):
@@ -624,8 +631,12 @@ def test_the_picker_shape_survives_the_round_trip(registry):
     result = asyncio.run(run())
     assert result["type"] == "abort"
     assert entry.subentries["k1"].data[CONF_ACTIONS] == [
-        {"action": "weather.get_forecasts"},
-        {"action": "light.turn_on", "data": {"brightness": 40}},
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"},
+        {
+            "action": "light.turn_on",
+            "alias": "light__turn_on",
+            "data": {"brightness": 40},
+        },
     ]
 
 
