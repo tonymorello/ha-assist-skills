@@ -108,9 +108,16 @@
 
   // Rows exist before any event fires — opening an existing skill renders
   // them with their saved aliases — so hook the element itself: after its
-  // first render, decorate it if it belongs to one of our dialogs.
-  const RowElement = customElements.get("ha-automation-action-row");
-  if (RowElement) {
+  // first render, decorate it if it belongs to one of our dialogs. The row
+  // is lazily defined by the automation editor chunk, which loads AFTER this
+  // extra module (observed live: a plain customElements.get returned
+  // undefined at bootstrap and opening a skill stayed capitalized), so wait
+  // for the definition before wrapping it.
+  customElements.whenDefined("ha-automation-action-row").then(() => {
+    const RowElement = customElements.get("ha-automation-action-row");
+    if (!RowElement) {
+      return;
+    }
     const connected = RowElement.prototype.connectedCallback;
     RowElement.prototype.connectedCallback = function () {
       connected?.call(this);
@@ -120,7 +127,8 @@
         }
       });
     };
-  }
+    debug("row hook installed", {});
+  });
 
   // After the parent handler has run, ask the row itself what it holds: the
   // answer distinguishes "my stamp never reached itemChanged" from "the row

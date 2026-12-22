@@ -79,6 +79,10 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     assert "text-transform: lowercase" in source
     assert 'h3[slot="header"]' in source
     assert "data-gsn-style" in source
+    # The row is lazily defined by the automation editor chunk, which loads
+    # after this extra module — a plain customElements.get at bootstrap is
+    # undefined and opening a skill stays capitalized (observed live).
+    assert 'customElements.whenDefined("ha-automation-action-row")' in source
     assert 'customElements.get("ha-automation-action-row")' in source
     assert 'row.closest("step-flow-form")' in source
 

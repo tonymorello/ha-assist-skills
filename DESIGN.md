@@ -225,7 +225,11 @@ shadow-local, display-only `text-transform: lowercase` rule on the header
 `h3[slot="header"]`. It decorates rows that belong to our flow — identified
 by the same schema fingerprint, via `closest("step-flow-form")` after the
 row's first render — because rows exist before any event fires when an
-existing skill is opened. Automations keep core's capitalized look.
+existing skill is opened. Automations keep core's capitalized look. One trap:
+the row element is **lazily defined** by the automation editor chunk, which
+loads after our extra module — `customElements.get` at bootstrap is undefined
+(observed live: edits were lowercase, opening a skill stayed capitalized), so
+the wrap runs inside `customElements.whenDefined(...)`.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
