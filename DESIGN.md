@@ -182,18 +182,24 @@ element behind a selector — but an integration *can* ship frontend code: the
 package serves `web/grant_namer.js` through `hass.http.async_register_static_paths`
 and registers it with `frontend.add_extra_js_url`, the route custom panels take
 (dynalite's `async_register_static_paths` is the built-in precedent). The script
-listens for Home Assistant's `value-changed` events — composed, they cross
-shadow boundaries — and acts only when the composed path contains a
-`step-flow-form` whose `domain` is ours and a `ha-automation-action-row`:
-automations, scripts, and every other flow are untouched. When a row's action
-becomes a `domain.service` with no alias, it re-dispatches that row's own
-`value-changed` with `alias: domain__service` — the exact event the row's
-Rename fires, which the parent editor already accepts. An author's hand-set
-name is never overwritten; a stamped name follows a re-picked action, and
-nothing else does. The save stays the authority — it validates a stamped name
-like any other — and `test_grant_namer` pins that the JS derivation is the same
-expression as `model.tool_name`, because a silent drift would show rows named
-one way and tools offered another.
+listens for Home Assistant's `value-changed` events **in the capture phase** —
+they are composed, so they cross shadow boundaries, but the parent's own row
+handler (`ha-automation-sortable-list-mixin.ts`, `itemChanged`) calls
+`stopPropagation()`, which makes a bubble-phase window listener blind to them:
+observed live, the active module saw nothing until the phase changed. Capture
+sees every composed event before any inner handler can stop it. Acting must then
+wait for the original dispatch to complete (`queueMicrotask`), or the alias-less
+original would overwrite the stamp last. The script acts only when the composed
+path contains a `step-flow-form` whose `domain` is ours and a
+`ha-automation-action-row`: automations, scripts, and every other flow are
+untouched. When a row's action becomes a `domain.service` with no alias, it
+re-dispatches that row's own `value-changed` with `alias: domain__service` —
+the exact event the row's Rename fires, which the parent editor already accepts.
+An author's hand-set name is never overwritten; a stamped name follows a
+re-picked action, and nothing else does. The save stays the authority — it
+validates a stamped name like any other — and `test_grant_namer` pins that the
+JS derivation is the same expression as `model.tool_name`, because a silent
+drift would show rows named one way and tools offered another.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's

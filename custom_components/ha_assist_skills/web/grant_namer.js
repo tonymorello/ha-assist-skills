@@ -48,41 +48,41 @@
   // replaced while an author's name is not.
   const known = new WeakMap();
 
-  window.addEventListener("value-changed", (ev) => {
-    const path = ev.composedPath();
-    const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
-    const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
-    if (DEBUG && form && form.domain === DOMAIN) {
-      console.info("[gsn] value-changed", {
-        row: !!row,
-        value: ev.detail && ev.detail.value,
-      });
-    }
-    if (!row || !form || form.domain !== DOMAIN) {
-      return;
-    }
+  window.addEventListener(
+    "value-changed",
+    (ev) => {
+      const path = ev.composedPath();
+      const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
+      const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
+      if (DEBUG && (row || (form && form.domain === DOMAIN))) {
+        console.info("[gsn] value-changed", {
+          row: !!row,
+          value: ev.detail && ev.detail.value,
+        });
+      }
+      if (!row || !form || form.domain !== DOMAIN) {
+        return;
+      }
 
-    const value = ev.detail && ev.detail.value;
-    if (
-      !value ||
-      typeof value !== "object" ||
-      typeof value.action !== "string" ||
-      !ACTION_RE.test(value.action)
-    ) {
-      return;
-    }
-
-    const previous = known.get(row);
-    const name = canonical(value.action);
-
-    if (value.alias) {
-      // Replace only a name we stamped ourselves; the author's Rename wins.
+      const value = ev.detail && ev.detail.value;
       if (
-        previous &&
-        previous !== value.action &&
-        value.alias === canonical(previous)
+        !value ||
+        typeof value !== "object" ||
+        typeof value.action !== "string" ||
+        !ACTION_RE.test(value.action)
       ) {
-        known.set(row, value.action);
+        return;
+      }
+
+      const previous = known.get(row);
+      const name = canonical(value.action);
+
+      // The parent's row handler stops propagation, so the original event is
+      // still on its way when we get here. Stamping must therefore happen
+      // after the original has been applied — a microtask runs when the
+      // current dispatch completes — otherwise the original (alias-less) value
+      // would overwrite our stamp last.
+      const stamp = () => {
         row.dispatchEvent(
           new CustomEvent("value-changed", {
             bubbles: true,
@@ -90,17 +90,24 @@
             detail: { value: { ...value, alias: name } },
           })
         );
-      }
-      return;
-    }
+      };
 
-    known.set(row, value.action);
-    row.dispatchEvent(
-      new CustomEvent("value-changed", {
-        bubbles: true,
-        composed: true,
-        detail: { value: { ...value, alias: name } },
-      })
-    );
-  });
+      if (value.alias) {
+        // Replace only a name we stamped ourselves; the author's Rename wins.
+        if (
+          previous &&
+          previous !== value.action &&
+          value.alias === canonical(previous)
+        ) {
+          known.set(row, value.action);
+          queueMicrotask(stamp);
+        }
+        return;
+      }
+
+      known.set(row, value.action);
+      queueMicrotask(stamp);
+    },
+    { capture: true }
+  );
 })();

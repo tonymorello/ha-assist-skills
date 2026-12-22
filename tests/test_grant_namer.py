@@ -38,6 +38,17 @@ def test_the_namer_only_acts_inside_this_integration():
     assert 'el.tagName === "HA-AUTOMATION-ACTION-ROW"' in source
 
 
+def test_the_namer_listens_in_capture_and_stamps_after_the_original():
+    """The parent row handler calls `stopPropagation` (sortable-list mixin,
+    itemChanged), so a bubble-phase window listener never sees these events —
+    observed live on vm106, 2026-12-22. Capture sees every composed event
+    before any inner handler; stamping must then wait for the original to be
+    applied, or the alias-less original would overwrite it last."""
+    source = js()
+    assert "{ capture: true }" in source
+    assert "queueMicrotask(stamp)" in source
+
+
 def test_the_setup_registers_the_file_and_the_extra_url():
     source = (WEB_DIR.parent / "__init__.py").read_text()
     assert "async_register_static_paths" in source
