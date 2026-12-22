@@ -40,10 +40,10 @@
           },
           "sections": {
             "capabilities": {
-              "name": "Actions this skill may call",
-              "description": "Optional; most skills need nothing here. Add an action only when the assistant cannot reach it already.",
+              "name": "Grant tool usage",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left blank deliberately.",
               "data": {
-                "actions": "Actions"
+                "actions": "Tools"
               },
               "data_description": {
                 "actions": "Home Assistant's own action picker: search an action, choose a target, add it. Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts; that is the spelling the procedure must use. Anything you fill in is decided and taken off what the assistant may supply. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
@@ -66,10 +66,10 @@
           },
           "sections": {
             "capabilities": {
-              "name": "Actions this skill may call",
-              "description": "Shown as you left them. Removing one takes it out of the assistant's tools.",
+              "name": "Grant tool usage",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left blank deliberately.",
               "data": {
-                "actions": "Actions"
+                "actions": "Tools"
               },
               "data_description": {
                 "actions": "Each action becomes a tool named after it — weather.get_forecasts becomes weather__get_forecasts. At most 8 actions per skill; a second skill cannot grant one the bundle already has."
