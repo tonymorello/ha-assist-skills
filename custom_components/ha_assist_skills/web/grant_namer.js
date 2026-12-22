@@ -11,10 +11,13 @@
  * Mechanism: the integration serves this file via a static path and registers
  * it with `frontend.add_extra_js_url`, so the browser loads it on every page
  * (the same route custom panels take). It listens for Home Assistant's
- * `value-changed` events — fired composed, they cross shadow boundaries — and
- * acts only inside this integration's own config dialogs: the composed path
- * must contain a `step-flow-form` whose `domain` is `ha_assist_skills`. That
- * keeps automations, scripts, and every other flow untouched.
+ * `value-changed` events — fired composed, they cross shadow boundaries, and
+ * must be observed in the CAPTURE phase because the parent row handler stops
+ * propagation — and acts only inside this integration's own config dialogs:
+ * the composed path must contain a `step-flow-form` whose step `handler` is
+ * `ha_assist_skills`. (The form's `domain` property is NOT the domain: a
+ * subentry flow passes `[entry_id, subentry_type]` there.) That keeps
+ * automations, scripts, and every other flow untouched.
  *
  * Behaviour:
  *  - A row whose action is a `domain.service` and has no alias receives
@@ -79,15 +82,16 @@
       if (row) {
         debug("row event", {
           formFound: !!form,
+          handler: form && form.step && form.step.handler,
           domain: form && form.domain,
           source: path[0] && path[0].tagName,
-          chain: path
-            .filter((el) => el.tagName)
-            .map((el) => el.tagName)
-            .slice(0, 14),
         });
       }
-      if (!row || !form || form.domain !== DOMAIN) {
+      // The integration's domain lives on the step's `handler`. The `domain`
+      // property is NOT it: for a subentry flow the dialog passes
+      // `_params.domain`, which is `[entry_id, subentry_type]` — observed
+      // live on vm106, which is why matching `domain` never fired.
+      if (!row || !form || (form.step && form.step.handler) !== DOMAIN) {
         return;
       }
       debug("dialog event", {

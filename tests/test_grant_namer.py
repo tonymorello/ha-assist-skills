@@ -36,6 +36,10 @@ def test_the_namer_only_acts_inside_this_integration():
     assert f'const DOMAIN = "{DOMAIN}"' in source
     assert 'el.tagName === "STEP-FLOW-FORM"' in source
     assert 'el.tagName === "HA-AUTOMATION-ACTION-ROW"' in source
+    # The gate matches the step's handler, NOT form.domain: a subentry flow
+    # passes [entry_id, subentry_type] as domain — observed live on vm106,
+    # which is why every earlier gate silently failed.
+    assert "form.step.handler" in source
 
 
 def test_the_namer_listens_in_capture_and_stamps_the_original_event():
