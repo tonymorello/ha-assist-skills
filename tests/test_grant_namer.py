@@ -72,19 +72,24 @@ def test_the_namer_listens_in_capture_and_stamps_the_original_event():
 
 def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     """Core paints the row header with `capitalizeFirstLetter` over the stored
-    alias, so a correct lowercase name still shows capitalized. The fix is a
-    shadow-local, display-only `text-transform` rule injected into rows whose
-    flow is ours — automations keep core's look."""
+    alias. The fix is parent-side (Tony's): `text-transform` is inherited and
+    inheritance crosses shadow boundaries, so rules planted in the dialog's
+    shadow roots reach the rows without their cooperation. A wrapped
+    connectedCallback was tried first and never ran (the wrap was on the live
+    class — verified via console snippet on vm106); the design must not depend
+    on the row lifecycle."""
     source = js()
     assert "text-transform: lowercase" in source
-    assert 'h3[slot="header"]' in source
+    assert "ha-automation-action-row { text-transform: lowercase; }" in source
+    assert 'h3[slot="header"] { text-transform: lowercase; }' in source
+    assert "::slotted([slot='header']) { text-transform: lowercase; }" in source
     assert "data-gsn-style" in source
-    # The row is lazily defined by the automation editor chunk, which loads
-    # after this extra module — a plain customElements.get at bootstrap is
-    # undefined and opening a skill stays capitalized (observed live).
-    assert 'customElements.whenDefined("ha-automation-action-row")' in source
-    assert 'customElements.get("ha-automation-action-row")' in source
-    assert 'row.closest("step-flow-form")' in source
+    assert "MutationObserver" in source
+    assert "observe(document.body, { childList: true })" in source
+    # Scoped: the attempt chain runs only when our schema fingerprint hits.
+    assert "ourSchema(form.step && form.step.data_schema)" in source
+    # The dead row-lifecycle hook must not come back.
+    assert "connectedCallback" not in source
 
 
 def test_the_setup_registers_the_file_and_the_extra_url():

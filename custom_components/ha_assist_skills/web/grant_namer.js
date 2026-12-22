@@ -31,9 +31,10 @@
  *    replaced.
  *  - Display: core paints the row header with `capitalizeFirstLetter` over
  *    whatever the alias holds, so a stored lowercase name shows capitalized.
- *    Inside our own dialogs only, the script injects a shadow-local
- *    `text-transform: lowercase` rule on the header — display-only, and
- *    automations keep core's look.
+ *    Inside our own dialogs only, the script plants `text-transform:
+ *    lowercase` rules in the dialog's shadow roots — parent-side, because
+ *    the property inherits across shadow boundaries and needs no cooperation
+ *    from the rows. Display-only; automations keep core's look.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -84,59 +85,91 @@
     }
   };
 
-  // Core paints the row header with capitalizeFirstLetter over whatever the
-  // alias holds, so a stored lowercase name still shows capitalized. Inside
-  // our own dialog that capital is a lie about the tool name: inject a
-  // shadow-local, display-only rule into rows whose flow is ours.
-  // Automations and every other flow keep core's look.
-  const lowerHeader = (row) => {
-    const root = row.shadowRoot;
-    if (!root || root.querySelector("[data-gsn-style]")) {
-      return;
+  // Display: core paints the row header with capitalizeFirstLetter over the
+  // stored alias. The fix is parent-side (Tony's suggestion): text-transform
+  // is an inherited property, and inheritance crosses shadow boundaries, so a
+  // rule planted in an ancestor shadow reaches the row header without waiting
+  // for the row itself — and a wrapped row-connect hook is unnecessary (it
+  // demonstrably installed on the live class, yet never ran: observed
+  // via the console snippet, vm106). We watch the document for dialogs
+  // attaching, and when one carries our schema fingerprint we plant the rules
+  // in every shadow root inside it. The three selectors touch only action
+  // rows and their headers — labels, prose and other dialogs are untouched.
+  const GSN_STYLE = [
+    "ha-automation-action-row { text-transform: lowercase; }",
+    'h3[slot="header"] { text-transform: lowercase; }',
+    "::slotted([slot='header']) { text-transform: lowercase; }",
+  ].join("\n");
+
+  const forEachShadow = (root, fn) => {
+    fn(root);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) {
+        forEachShadow(el.shadowRoot, fn);
+      }
     }
-    const style = document.createElement("style");
-    style.setAttribute("data-gsn-style", "");
-    style.textContent = 'h3[slot="header"] { text-transform: lowercase; }';
-    root.appendChild(style);
-    debug("header lowered", {});
   };
 
-  const insideOurFlow = (row) => {
-    const form = row.closest("step-flow-form");
-    return !!form && ourSchema(form.step && form.step.data_schema);
+  const findForm = (host) => {
+    let hit = null;
+    forEachShadow(host.shadowRoot ?? host, (r) => {
+      hit = hit || r.querySelector("step-flow-form");
+    });
+    return hit;
   };
 
-  // Rows exist before any event fires — opening an existing skill renders
-  // them with their saved aliases — so hook the element itself: after its
-  // first render, decorate it if it belongs to one of our dialogs. The row
-  // is lazily defined by the automation editor chunk, which loads AFTER this
-  // extra module (observed live: a plain customElements.get returned
-  // undefined at bootstrap and opening a skill stayed capitalized), so wait
-  // for the definition before wrapping it.
-  customElements.whenDefined("ha-automation-action-row").then(() => {
-    const RowElement = customElements.get("ha-automation-action-row");
-    if (!RowElement) {
+  const plantInShadows = (host) => {
+    let planted = 0;
+    forEachShadow(host.shadowRoot ?? host, (r) => {
+      if (r.querySelector("[data-gsn-style]")) {
+        return;
+      }
+      const style = document.createElement("style");
+      style.setAttribute("data-gsn-style", "");
+      style.textContent = GSN_STYLE;
+      r.appendChild(style);
+      planted++;
+    });
+    return planted;
+  };
+
+  // The dialog and its form render asynchronously after the host attaches, so
+  // retry briefly until the schema is present, then plant — and plant again a
+  // few times while the box contents render. Bounded and cheap: one attempt
+  // chain per dialog the observer ever sees.
+  const seenDialogs = new WeakSet();
+  const decorateDialog = (host) => {
+    if (seenDialogs.has(host)) {
       return;
     }
-    const connected = RowElement.prototype.connectedCallback;
-    RowElement.prototype.connectedCallback = function () {
-      // Synchronous, before any await: proves the wrap runs at all.
-      debug("connected", {});
-      connected?.call(this);
-      Promise.resolve(this.updateComplete ?? null).then(() => {
-        const form = this.closest("step-flow-form");
-        debug("connect", {
-          formFound: !!form,
-          schemaHit: !!form && ourSchema(form.step && form.step.data_schema),
-          shadow: !!this.shadowRoot,
-        });
-        if (insideOurFlow(this)) {
-          lowerHeader(this);
+    seenDialogs.add(host);
+    let tries = 0;
+    const attempt = () => {
+      tries++;
+      const form = findForm(host);
+      if (form && ourSchema(form.step && form.step.data_schema)) {
+        debug("dialog decorated", { planted: plantInShadows(host) });
+        for (const delay of [300, 800, 1500]) {
+          setTimeout(() => plantInShadows(host), delay);
         }
-      });
+        return;
+      }
+      if (tries < 15) {
+        setTimeout(attempt, 200);
+      }
     };
-    debug("row hook installed", {});
-  });
+    attempt();
+  };
+
+  new MutationObserver((records) => {
+    for (const rec of records) {
+      for (const node of rec.addedNodes) {
+        if (node.nodeType === 1) {
+          decorateDialog(node);
+        }
+      }
+    }
+  }).observe(document.body, { childList: true });
 
   // After the parent handler has run, ask the row itself what it holds: the
   // answer distinguishes "my stamp never reached itemChanged" from "the row
@@ -171,7 +204,6 @@
       if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }
-      lowerHeader(row);
       debug("dialog event", {
         source: path[0] && path[0].tagName,
         value: ev.detail && ev.detail.value,

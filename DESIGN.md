@@ -220,16 +220,17 @@ would show rows named one way and tools offered another.
 
 Display: core paints the row header with `capitalizeFirstLetter` over whatever
 the alias holds (`ha-automation-action-row.ts` render), so a stored lowercase
-name still shows capitalized. Inside our dialogs only, the script injects a
-shadow-local, display-only `text-transform: lowercase` rule on the header
-`h3[slot="header"]`. It decorates rows that belong to our flow — identified
-by the same schema fingerprint, via `closest("step-flow-form")` after the
-row's first render — because rows exist before any event fires when an
-existing skill is opened. Automations keep core's capitalized look. One trap:
-the row element is **lazily defined** by the automation editor chunk, which
-loads after our extra module — `customElements.get` at bootstrap is undefined
-(observed live: edits were lowercase, opening a skill stayed capitalized), so
-the wrap runs inside `customElements.whenDefined(...)`.
+name still shows capitalized. The fix is **parent-side** (Tony's):
+`text-transform` is an inherited property and inheritance crosses shadow
+boundaries, so a MutationObserver on `document.body` watches dialogs attaching,
+matches our schema fingerprint inside one, and plants three rules — on the row
+host, on `h3[slot="header"]`, and on `::slotted([slot='header'])` — into every
+shadow root inside that dialog. No row cooperation, no lifecycle hook: a
+wrapped connect hook was tried first — the wrap verifiably sat on the live
+class yet never ran (console snippet, vm106) — and the design must not depend
+on it. Scoped to those selectors: labels, prose and other dialogs keep core's
+look. The dialog renders asynchronously, so the attempt chain retries briefly
+until the schema is present, then plants again while box contents render.
 
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
