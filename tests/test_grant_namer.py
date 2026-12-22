@@ -82,7 +82,11 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     assert "text-transform: lowercase" in source
     assert "ha-automation-action-row { text-transform: lowercase; }" in source
     assert 'h3[slot="header"] { text-transform: lowercase; }' in source
-    assert "::slotted([slot='header']) { text-transform: lowercase; }" in source
+    # NOT ::slotted([slot="header"]): ha-form-expandable slots a DIV with
+    # slot="header" for section titles, and a broad slotted rule lowercased
+    # "Grant tool usage" too (observed live, vm106). Rows use h3 — the h3
+    # selector alone discriminates.
+    assert "::slotted" not in source
     assert "data-gsn-style" in source
     assert "MutationObserver" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source

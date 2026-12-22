@@ -89,7 +89,6 @@
   const GSN_STYLE = [
     "ha-automation-action-row { text-transform: lowercase; }",
     'h3[slot="header"] { text-transform: lowercase; }',
-    "::slotted([slot='header']) { text-transform: lowercase; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {
