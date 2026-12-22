@@ -34,11 +34,15 @@
   console.info("[Assist Skills] grant namer active");
 
   const DOMAIN = "ha_assist_skills";
-  // Temporary instrumentation while this lands on vm106: reports every
-  // value-changed that reaches the window from one of our dialogs, so the
-  // console shows whether the script runs and what it sees. Remove once the
-  // pick-time stamp is confirmed.
+  // Temporary instrumentation while this lands on vm106: answers where the
+  // stamp dies — did the handler run, did it stamp, and did the row hold it.
+  // Remove once the behaviour is confirmed.
   const DEBUG = true;
+  const debug = (what, data) => {
+    if (DEBUG) {
+      console.info("[gsn]", what, data);
+    }
+  };
   const ACTION_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
   // Mirrors model.tool_name: every dot becomes a double underscore.
@@ -48,21 +52,35 @@
   // replaced while an author's name is not.
   const known = new WeakMap();
 
+  // After the parent handler has run, ask the row itself what it holds: the
+  // answer distinguishes "my stamp never reached itemChanged" from "the row
+  // holds the alias and something downstream repaints the header".
+  const verify = (row, intended) => {
+    if (!DEBUG) {
+      return;
+    }
+    setTimeout(() => {
+      debug("verify", {
+        intended,
+        rowAction: row && row.action && row.action.action,
+        rowAlias: row && row.action && row.action.alias,
+      });
+    }, 150);
+  };
+
   window.addEventListener(
     "value-changed",
     (ev) => {
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
-      if (DEBUG && (row || (form && form.domain === DOMAIN))) {
-        console.info("[gsn] value-changed", {
-          row: !!row,
-          value: ev.detail && ev.detail.value,
-        });
-      }
       if (!row || !form || form.domain !== DOMAIN) {
         return;
       }
+      debug("dialog event", {
+        source: path[0] && path[0].tagName,
+        value: ev.detail && ev.detail.value,
+      });
 
       // Only events the row itself or its editor dispatch. Inner form-field
       // events (from the action's parameter UI) are also visible to capture —
@@ -73,6 +91,7 @@
         path[0] !== row &&
         path[0].tagName !== "HA-AUTOMATION-ACTION-EDITOR"
       ) {
+        debug("ignored: not a whole-row source", {});
         return;
       }
 
@@ -83,6 +102,7 @@
         typeof value.action !== "string" ||
         !ACTION_RE.test(value.action)
       ) {
+        debug("ignored: no valid action in value", {});
         return;
       }
 
@@ -100,16 +120,21 @@
         const lower = String(value.alias).toLowerCase();
         if (lower !== value.alias) {
           value.alias = lower;
+          debug("lowercased alias", { to: lower });
         }
         if (previous && value.alias === canonical(previous)) {
           value.alias = name;
+          debug("followed re-picked action", { to: name });
         }
         known.set(row, value.action);
+        verify(row, value.alias);
         return;
       }
 
       value.alias = name;
+      debug("stamped canonical name", { to: name });
       known.set(row, value.action);
+      verify(row, name);
     },
     { capture: true }
   );
