@@ -457,7 +457,7 @@ correct it.
 
 ## Verification
 
-- `tests/` run against core 2026.12 in the ha-assist-memory venv — 181 tests: model
+- `tests/` run against core 2026.12 in the ha-assist-memory venv — 201 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
 (bodies absent, and the capability note only when a skill declares one), reference
 resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
@@ -469,7 +469,8 @@ steps driven directly (`test_flow_steps.py` — a subentry flow needs only
 `config_entries.async_get_known_entry` resolves the entry), the form schemas
 serialized exactly as core serializes them for the frontend, the template field
 accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the
-grants storing only the id picked (the fields filled in while picking are dropped),
+grants keeping the id picked and whatever the author filled in — a filled field
+is absent from the model's schema and the call uses the author's value,
 the form refusing a value that is not an action id, an action the registry does not
 know, a grant another row owns — with that row named — and more than the cap,
 granted tools built against a real service registry and called through it
@@ -546,7 +547,7 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-180 tests pass locally; the flow is driven directly, including the single-screen
+201 tests pass locally; the flow is driven directly, including the single-screen
 form, the collapsed box, and the reference block under the procedure field, and
 the strings guards assert the keys the frontend reads (including `sections.*`)
 and that no value carries a literal brace.

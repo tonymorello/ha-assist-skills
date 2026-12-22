@@ -22,8 +22,10 @@
  *
  * Behaviour:
  *  - A row whose action is a `domain.service` and has no alias receives
- *    `alias: domain__service`, re-dispatched from the row exactly as the row's
- *    own Rename does — the parent editor already accepts that event.
+ *    `alias: domain__service` written into the original captured event: capture
+ *    runs before the parent's handler reads `ev.detail.value`, so core's own
+ *    update path carries the stamp into the row. Re-dispatching a second event
+ *    from here does not land (observed live, vm106).
  *  - A name the author set by hand is never overwritten. A name this script
  *    stamped is updated if the row's action changes, and left alone otherwise.
  *  - Re-picking an action on a named row: the author's name survives; only a
@@ -202,14 +204,11 @@
     if (!hosts.length) {
       return;
     }
-    let decorated = 0;
     for (const host of hosts) {
       const form = findForm(host);
       if (form && ourSchema(form.step && form.step.data_schema)) {
-        decorated += plantInShadows(host);
+        plantInShadows(host);
       }
-    }
-    if (decorated) {
     }
   };
   pollFlow();
@@ -222,10 +221,6 @@
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
-      // Logged before any gate: if an event from a row exists, we must see it
-      // — with the gate inputs, so a failing gate is visible, not silent.
-      if (row) {
-      }
       if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }

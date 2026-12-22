@@ -85,24 +85,24 @@ _BUNDLE_SCHEMA = vol.Schema(
 # own menu (the action block's `alias` and `note`); an unnamed row takes the name
 # its action derives (`weather.get_forecasts` becomes `weather__get_forecasts`).
 # The rule is stated where the picks live.
-# The skill form's fields, before the boxes are attached.
+# The skill's fields, before the boxes are attached. The box itself is attached
+# by `_skill_schema`: a collapsed section carrying Home Assistant's own
+# ActionSelector. Nothing about an action is typed — the tool a grant becomes is
+# built from the action's own registry entry (see tools.py). The editor can hand
+# back an action with fields filled in; whatever the author filled is kept as a
+# decision (see model.Grant): the field is removed from what the assistant may
+# supply and the call uses the author's value.
+# The `capabilities` section field must carry NO default: the frontend's
+# initial-data builder (compute-initial-ha-form-data.ts) checks a field's
+# default before recursing into an expandable's children, so a `default={}`
+# there would seed the box with {} and never read the suggested values its
+# inner field carries. Absence of the key is what makes an edit prefill; a
+# submit with the box untouched simply omits the key, and `_take_grants` reads
+# it as an empty pick.
 _SKILL_FIELDS: dict[Any, Any] = {
     vol.Required(CONF_NAME): str,
     vol.Required(CONF_DESCRIPTION): str,
     vol.Required(CONF_BODY): TemplateSelector(),
-        # The grants: Home Assistant's own action picker, behind a collapsed box.
-        # Nothing about an action is typed — the tool a grant becomes is built
-        # from the action's own registry entry (see tools.py). The editor can
-        # hand back an action with fields filled in; the fields are dropped,
-        # because the model supplies them and a value that must never vary
-        # belongs in a script.
-        # The section field must carry NO default: the frontend's initial-data
-        # builder (compute-initial-ha-form-data.ts) checks a field's default
-        # before recursing into an expandable's children, so a `default={}`
-        # here would seed the box with {} and never read the suggested values
-        # its inner field carries. Absence of the key is what makes an edit
-        # prefill; a submit with the box untouched simply omits the key, and
-        # `_take_grants` reads it as an empty pick.
 }
 
 
