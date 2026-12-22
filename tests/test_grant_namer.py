@@ -85,7 +85,11 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     assert "::slotted([slot='header']) { text-transform: lowercase; }" in source
     assert "data-gsn-style" in source
     assert "MutationObserver" in source
-    assert "observe(document.body, { childList: true })" in source
+    # The flow host attaches inside <home-assistant> (observed live: path
+    # body/home-assistant/dialog-data-entry-flow), so the observer must be
+    # subtree-wide and is filtered to the flow host to stay cheap.
+    assert "observe(document.body, { childList: true, subtree: true })" in source
+    assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # Scoped: the attempt chain runs only when our schema fingerprint hits.
     assert "ourSchema(form.step && form.step.data_schema)" in source
     # The dead row-lifecycle hook must not come back.

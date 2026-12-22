@@ -164,12 +164,20 @@
   new MutationObserver((records) => {
     for (const rec of records) {
       for (const node of rec.addedNodes) {
-        if (node.nodeType === 1) {
+        if (
+          node.nodeType === 1 &&
+          (node.tagName === "DIALOG-DATA-ENTRY-FLOW" ||
+            node.querySelector?.("dialog-data-entry-flow"))
+        ) {
           decorateDialog(node);
         }
       }
     }
-  }).observe(document.body, { childList: true });
+    // The flow host attaches inside <home-assistant>, not as a child of
+    // body (observed live on vm106: path body/home-assistant/
+    // dialog-data-entry-flow) — a body-direct observer never sees it, so
+    // the observation is subtree-wide, filtered to the flow host itself.
+  }).observe(document.body, { childList: true, subtree: true });
 
   // After the parent handler has run, ask the row itself what it holds: the
   // answer distinguishes "my stamp never reached itemChanged" from "the row
