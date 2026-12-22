@@ -105,7 +105,9 @@ def test_the_form_fields_are_all_described():
         for section_name, section_form in (form.get("sections") or {}).items():
             assert section_form["name"].strip(), f"skill/{step}.{section_name}"
             assert section_form["description"].strip(), f"skill/{step}.{section_name}"
-            assert section_form["data"], f"skill/{step}.{section_name}"
+            # `data` must exist; an empty map is honest for a section with no
+            # fields — the read-only mirror box renders prose only.
+            assert "data" in section_form, f"skill/{step}.{section_name}"
 
     bundle_form = strings()["config"]["step"]["user"]
     assert bundle_form["title"]
@@ -130,7 +132,7 @@ def test_no_literal_braces_in_a_translation_value():
     the procedure helper did (`{{ states(...) }}`), since `{ … }` looks like a
     placeholder to the parser. Home Assistant's own strings contain no literal
     braces; only the names the flow supplies may appear in braces."""
-    allowed = {"slug", "reasons", "granted_by", "names"}
+    allowed = {"slug", "reasons", "granted_by", "tools"}
 
     def values(node, path=""):
         if isinstance(node, str):
@@ -192,9 +194,9 @@ def test_placeholders_are_the_ones_the_flow_supplies():
 
     raw = json.dumps(strings()["config_subentries"])
     used = set(re.findall(r"\{(\w+)\}", raw))
-    # `names` (the removed reference line under the procedure) must not come
-    # back: an unfilled placeholder shows braces in the dialog.
-    assert used == {"slug", "reasons", "granted_by"}, f"the row strings ask for {sorted(used)}"
+    # `tools` is the mirror box's list; the old `names` reference line must
+    # not come back: an unfilled placeholder shows braces in the dialog.
+    assert used == {"slug", "reasons", "granted_by", "tools"}, f"the row strings ask for {sorted(used)}"
     for name in used:
         assert f'"{name}"' in source, f"{name} is asked for but never supplied"
 

@@ -39,6 +39,11 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
+            "available": {
+              "name": "Tools the assistant has now",
+              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\\n{tools}",
+              "data": {}
+            },
             "capabilities": {
               "name": "Grant tool usage",
               "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
@@ -62,6 +67,11 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
+            "available": {
+              "name": "Tools the assistant has now",
+              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\\n{tools}",
+              "data": {}
+            },
             "capabilities": {
               "name": "Grant tool usage",
               "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",

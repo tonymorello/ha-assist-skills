@@ -51,6 +51,9 @@ class StubConfigEntries:
     def async_get_known_entry(self, entry_id: str) -> FakeEntry:
         return self._entry
 
+    def async_entries(self, domain=None):
+        return [self._entry]
+
     def async_update_subentry(self, entry, subentry, *, data=None, title=None, unique_id=None):
         self.updated.append((subentry.subentry_id, dict(data) if data else {}, title))
         if data is not None:
@@ -337,6 +340,57 @@ def test_the_form_renders_the_writing_with_a_collapsed_box(registry):
     assert result["type"] == "form"
     assert result["step_id"] == "user"
     assert set(prefill_of(result).values()) == {None}
+
+
+def field_keys(result) -> list:
+    """The schema's field names in order — the same list the dialog lays out."""
+    return [getattr(key, "schema", key) for key in result["data_schema"].schema]
+
+
+def test_the_mirror_box_lists_every_tool_the_agent_has(registry):
+    """The read-only box sits between the procedure and the picker and lists
+    every offered name across the entry's rows — including this skill's own,
+    spelled as the author must write it in the procedure."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Weather Today",
+                actions=[{"action": "weather.get_forecasts", "alias": "get_weather_now"}],
+            ),
+            "k2": make_skill("k2", "Lights", actions=[{"action": "light.turn_on"}]),
+        }
+    )
+    result = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+    assert field_keys(result) == [
+        "name",
+        "description",
+        "body",
+        "available",
+        "capabilities",
+    ]
+    assert result["description_placeholders"]["tools"] == "- get_weather_now\n- light__turn_on"
+
+
+def test_the_mirror_box_stays_out_when_nothing_is_active(registry):
+    """With no grants anywhere there is nothing to mirror: an empty box would
+    promise a list and show none."""
+    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
+    assert "available" not in field_keys(result)
+    assert "tools" not in result.get("description_placeholders", {})
+
+
+def test_a_disabled_bundle_offers_no_tools(registry):
+    """The mirror lists what the assistant can call — a bundle that is disabled
+    offers nothing, so it contributes nothing."""
+    entry = FakeEntry(
+        {"k1": make_skill("k1", "Lights", actions=[{"action": "light.turn_on"}])}
+    )
+    entry.disabled = True
+    result = asyncio.run(skill_flow(entry).async_step_user(None))
+    assert "available" not in field_keys(result)
 
 
 def test_the_box_is_closed(registry):

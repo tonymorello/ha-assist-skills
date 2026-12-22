@@ -139,7 +139,15 @@ spelling (`weather.get_forecasts` becomes `weather__get_forecasts`), stated in
 the box. A reference line under the procedure field once printed the exact
 names wherever the flow knew them — an edit's stored grants, or a refused
 submit's picks; it was removed as redundant, since the grant box shows the
-rows and the frontend namer stamps their names on them. This is
+rows and the frontend namer stamps their names on them. What replaced it is
+a read-only mirror: when any tool is active anywhere, the form carries an
+empty `available` section between the procedure and the picker whose
+description is the list (`{tools}`, built by `_active_tool_names` from every
+enabled bundle's stored rows — the same read the tools seam makes, so it
+cannot drift). An empty section serializes as an expandable with no fields;
+heading and description are all it renders. With nothing active it is not
+added at all — an empty box would promise a list and show none.
+This is
 the trade the collapsed box makes knowingly: a core form cannot re-render while
 the author types, so a fresh pick's name appears after the save rather than as
 it is made. A procedure that names something the picks cannot produce is still

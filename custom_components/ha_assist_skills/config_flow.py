@@ -85,11 +85,11 @@ _BUNDLE_SCHEMA = vol.Schema(
 # own menu (the action block's `alias` and `note`); an unnamed row takes the name
 # its action derives (`weather.get_forecasts` becomes `weather__get_forecasts`).
 # The rule is stated where the picks live.
-_SKILL_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_NAME): str,
-        vol.Required(CONF_DESCRIPTION): str,
-        vol.Required(CONF_BODY): TemplateSelector(),
+# The skill form's fields, before the boxes are attached.
+_SKILL_FIELDS: dict[Any, Any] = {
+    vol.Required(CONF_NAME): str,
+    vol.Required(CONF_DESCRIPTION): str,
+    vol.Required(CONF_BODY): TemplateSelector(),
         # The grants: Home Assistant's own action picker, behind a collapsed box.
         # Nothing about an action is typed — the tool a grant becomes is built
         # from the action's own registry entry (see tools.py). The editor can
@@ -103,11 +103,30 @@ _SKILL_SCHEMA = vol.Schema(
         # its inner field carries. Absence of the key is what makes an edit
         # prefill; a submit with the box untouched simply omits the key, and
         # `_take_grants` reads it as an empty pick.
-        vol.Optional("capabilities"): section(
-            vol.Schema({vol.Optional("actions"): ActionSelector()}), {"collapsed": True}
-        ),
-    }
-)
+}
+
+
+def _skill_schema(active_tools: list[str]) -> vol.Schema:
+    """The merged form: the skill's text, a read-only mirror of the tools the
+    assistant holds right now when there are any, then the picker in a box.
+
+    The mirror sits where the old reference line lived — between the procedure
+    and the picker — because it is read while writing, not acted on. An empty
+    section carries nothing: heading and description only. It is built from
+    stored rows every time the form opens, so it cannot drift from what the
+    tools seam will offer — it is the same read.
+    """
+    fields = dict(_SKILL_FIELDS)
+    if active_tools:
+        fields[vol.Optional("available")] = section(vol.Schema({}), {"collapsed": True})
+    fields[vol.Optional("capabilities")] = section(
+        vol.Schema({vol.Optional("actions"): ActionSelector()}), {"collapsed": True}
+    )
+    return vol.Schema(fields)
+
+# The shape with no active tools anywhere — what a first skill sees. Kept as a
+# name because it is also the honest empty case the tests check against.
+_SKILL_SCHEMA = _skill_schema([])
 
 # The skill form writes its row from the validated skill, field by field — see
 # _write_row. Nothing here enumerates the stored keys.
@@ -278,13 +297,32 @@ class SkillSubentryFlow(_RefusingFlow):
                 unknown.append(f"'{action}' is not an action Home Assistant knows.")
         return unknown
 
+    def _active_tool_names(self) -> list[str]:
+        """Every tool the assistant can call right now: the grants of every
+        skill row of every enabled bundle, spelled as the author must write
+        them. Read live from stored rows; the mirror cannot drift."""
+        names: list[str] = []
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            if entry.disabled:
+                continue
+            for sub in entry.subentries.values():
+                if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
+                    continue
+                for grant in grants_of_row(sub.data.get(CONF_ACTIONS)):
+                    name = offered_name(grant)
+                    if name not in names:
+                        names.append(name)
+        return sorted(names)
+
     def _reference(self) -> dict[str, str]:
         """The placeholders the merged form needs: on an edit, the identifier
-        naming which skill this is. The tool-name list under the procedure was
-        removed as redundant — the grant box and the namer show the names."""
+        naming which skill this is, and the list the mirror box renders."""
         placeholders = {}
         if self._slug is not None:
             placeholders["slug"] = self._slug
+        tools = self._active_tool_names()
+        if tools:
+            placeholders["tools"] = "\n".join(f"- {name}" for name in tools)
         return placeholders
 
     def _skill_form(
@@ -298,7 +336,9 @@ class SkillSubentryFlow(_RefusingFlow):
         """
         return self.async_show_form(
             step_id=step,
-            data_schema=self.add_suggested_values_to_schema(_SKILL_SCHEMA, suggested),
+            data_schema=self.add_suggested_values_to_schema(
+                _skill_schema(self._active_tool_names()), suggested,
+            ),
             description_placeholders=self._reference(),
         )
 
@@ -322,9 +362,10 @@ class SkillSubentryFlow(_RefusingFlow):
             else:
                 error = "action_invalid"
             granted_by = why.split("'")[1] if why.startswith("already granted") else ""
+            schema = _skill_schema(self._active_tool_names())
             return self._refuse_with_reasons(
                 step,
-                _SKILL_SCHEMA,
+                schema,
                 user_input,
                 error,
                 [f"'{action}' is {why}."],
@@ -336,9 +377,10 @@ class SkillSubentryFlow(_RefusingFlow):
         # registry read, and an empty pick is the normal way to finish a skill.
         unknown = await self._unknown_actions([grant.action for grant in grants]) if grants else []
         if unknown:
+            schema = _skill_schema(self._active_tool_names())
             return self._refuse_with_reasons(
                 step,
-                _SKILL_SCHEMA,
+                schema,
                 user_input,
                 "action_unknown",
                 unknown,
@@ -360,9 +402,10 @@ class SkillSubentryFlow(_RefusingFlow):
                 else tool_name(grant.action)
             )
             if grant.alias and not valid_tool_name(name):
+                schema = _skill_schema(self._active_tool_names())
                 return self._refuse_with_reasons(
                     step,
-                    _SKILL_SCHEMA,
+                    schema,
                     user_input,
                     "tool_name_invalid",
                     [
@@ -373,9 +416,10 @@ class SkillSubentryFlow(_RefusingFlow):
                     placeholders=self._reference(),
                 )
             if name in taken_names or name in used:
+                schema = _skill_schema(self._active_tool_names())
                 return self._refuse_with_reasons(
                     step,
-                    _SKILL_SCHEMA,
+                    schema,
                     user_input,
                     "tool_name_taken",
                     [
@@ -485,9 +529,10 @@ class SkillSubentryFlow(_RefusingFlow):
                 error = "body_too_long"
             else:
                 error = "skill_invalid"
+            schema = _skill_schema(self._active_tool_names())
             return self._refuse_with_reasons(
                 step,
-                _SKILL_SCHEMA,
+                schema,
                 user_input,
                 error,
                 errors,
