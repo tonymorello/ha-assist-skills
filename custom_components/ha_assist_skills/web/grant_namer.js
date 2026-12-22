@@ -78,29 +78,27 @@
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
-      // The integration's own schema is the fingerprint: a `capabilities`
-      // section carrying an `actions` action-selector is ours by construction
-      // (_SKILL_SCHEMA). Neither `domain` nor `handler` works here: in a
-      // subentry flow both arrive as `[entry_id, subentry_type]` — observed
-      // live on vm106, which is why every earlier gate silently failed.
+      // The integration's own schema is the fingerprint: our skill form is
+      // the only one carrying a `capabilities` section with an `actions`
+      // action-selector. Match it in the serialized JSON — the exact shape of
+      // `data_schema` is a serialization detail (a structural destructure
+      // threw live, vm106), but these three tokens together are ours by
+      // construction (_SKILL_SCHEMA). Neither `domain` nor `handler` works:
+      // in a subentry flow both arrive as `[entry_id, subentry_type]`.
       const ourSchema = (schema) => {
         if (!schema) {
           return false;
         }
-        if (Array.isArray(schema)) {
-          const hit = schema.find(
-            ([key, sel]) => key === "capabilities" && sel && sel.type === "section"
+        try {
+          const text = JSON.stringify(schema);
+          return (
+            text.includes('"capabilities"') &&
+            text.includes('"actions"') &&
+            text.includes('"action"')
           );
-          if (hit && Array.isArray(hit[1].fields)) {
-            return hit[1].fields.some(
-              ([key, sel]) => key === "actions" && sel && sel.type === "action"
-            );
-          }
+        } catch {
+          return false;
         }
-        // Loose guard for a serialization difference, still only inside a
-        // dialog that holds one of our action rows.
-        const text = JSON.stringify(schema);
-        return text.includes('"capabilities"') && text.includes('"actions"');
       };
       // Logged before any gate: if an event from a row exists, we must see it
       // — with the gate inputs, so a failing gate is visible, not silent.

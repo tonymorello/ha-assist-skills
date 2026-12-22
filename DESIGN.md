@@ -203,7 +203,9 @@ event, so only the two sources that carry the whole row may be stamped. The
 script acts only when the composed path contains a `step-flow-form` whose
 **step `data_schema` is our skill form** — a `capabilities` section carrying
 an `actions` action-selector, which `config_flow._SKILL_SCHEMA` authors by
-construction. Neither `domain` nor `step.handler` identifies the flow: a
+construction; the match is on the serialized JSON text, because the exact
+structure of `data_schema` is a serialization detail and a structural
+destructure threw live. Neither `domain` nor `step.handler` identifies the flow: a
 subentry flow passes `[entry_id, subentry_type]` into both
 (`dialog-data-entry-flow.ts:469` prefers `_params.domain` over the handler),
 which silently failed every gate until observed live. A
