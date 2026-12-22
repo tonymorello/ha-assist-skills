@@ -74,6 +74,19 @@
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
+      // Logged before any gate: if an event from a row exists, we must see it
+      // — with the chain, so a failing gate is visible, not silent.
+      if (row) {
+        debug("row event", {
+          formFound: !!form,
+          domain: form && form.domain,
+          source: path[0] && path[0].tagName,
+          chain: path
+            .filter((el) => el.tagName)
+            .map((el) => el.tagName)
+            .slice(0, 14),
+        });
+      }
       if (!row || !form || form.domain !== DOMAIN) {
         return;
       }
