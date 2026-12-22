@@ -218,6 +218,15 @@ a stamped name like any other — and `test_grant_namer` pins that the JS
 derivation is the same expression as `model.tool_name`, because a silent drift
 would show rows named one way and tools offered another.
 
+Display: core paints the row header with `capitalizeFirstLetter` over whatever
+the alias holds (`ha-automation-action-row.ts` render), so a stored lowercase
+name still shows capitalized. Inside our dialogs only, the script injects a
+shadow-local, display-only `text-transform: lowercase` rule on the header
+`h3[slot="header"]`. It decorates rows that belong to our flow — identified
+by the same schema fingerprint, via `closest("step-flow-form")` after the
+row's first render — because rows exist before any event fires when an
+existing skill is opened. Automations keep core's capitalized look.
+
 One trap found live: the section field must carry **no default**. The frontend's
 initial-data builder (`compute-initial-ha-form-data.ts`) reads a field's
 `suggested_value`, then its `default`, and only *then* recurses into an

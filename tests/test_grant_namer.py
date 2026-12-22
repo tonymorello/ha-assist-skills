@@ -70,6 +70,19 @@ def test_the_namer_listens_in_capture_and_stamps_the_original_event():
     assert "toLowerCase()" in source
 
 
+def test_the_namer_lowercases_the_header_display_only_in_our_flow():
+    """Core paints the row header with `capitalizeFirstLetter` over the stored
+    alias, so a correct lowercase name still shows capitalized. The fix is a
+    shadow-local, display-only `text-transform` rule injected into rows whose
+    flow is ours — automations keep core's look."""
+    source = js()
+    assert "text-transform: lowercase" in source
+    assert 'h3[slot="header"]' in source
+    assert "data-gsn-style" in source
+    assert 'customElements.get("ha-automation-action-row")' in source
+    assert 'row.closest("step-flow-form")' in source
+
+
 def test_the_setup_registers_the_file_and_the_extra_url():
     source = (WEB_DIR.parent / "__init__.py").read_text()
     assert "async_register_static_paths" in source

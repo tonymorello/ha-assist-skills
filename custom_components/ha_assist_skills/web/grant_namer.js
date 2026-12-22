@@ -29,6 +29,11 @@
  *  - Re-picking an action on a named row: the author's name survives; only a
  *    name equal to this script's own derivation of the previous action is
  *    replaced.
+ *  - Display: core paints the row header with `capitalizeFirstLetter` over
+ *    whatever the alias holds, so a stored lowercase name shows capitalized.
+ *    Inside our own dialogs only, the script injects a shadow-local
+ *    `text-transform: lowercase` rule on the header — display-only, and
+ *    automations keep core's look.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -56,6 +61,67 @@
   // replaced while an author's name is not.
   const known = new WeakMap();
 
+  // The integration's own schema is the fingerprint: our skill form is the
+  // only one carrying a `capabilities` section with an `actions`
+  // action-selector. Match it in the serialized JSON — the exact shape of
+  // `data_schema` is a serialization detail (a structural destructure threw
+  // live, vm106), but these three tokens together are ours by construction
+  // (_SKILL_SCHEMA). Neither `domain` nor `handler` works: in a subentry
+  // flow both arrive as `[entry_id, subentry_type]`.
+  const ourSchema = (schema) => {
+    if (!schema) {
+      return false;
+    }
+    try {
+      const text = JSON.stringify(schema);
+      return (
+        text.includes('"capabilities"') &&
+        text.includes('"actions"') &&
+        text.includes('"action"')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  // Core paints the row header with capitalizeFirstLetter over whatever the
+  // alias holds, so a stored lowercase name still shows capitalized. Inside
+  // our own dialog that capital is a lie about the tool name: inject a
+  // shadow-local, display-only rule into rows whose flow is ours.
+  // Automations and every other flow keep core's look.
+  const lowerHeader = (row) => {
+    const root = row.shadowRoot;
+    if (!root || root.querySelector("[data-gsn-style]")) {
+      return;
+    }
+    const style = document.createElement("style");
+    style.setAttribute("data-gsn-style", "");
+    style.textContent = 'h3[slot="header"] { text-transform: lowercase; }';
+    root.appendChild(style);
+    debug("header lowered", {});
+  };
+
+  const insideOurFlow = (row) => {
+    const form = row.closest("step-flow-form");
+    return !!form && ourSchema(form.step && form.step.data_schema);
+  };
+
+  // Rows exist before any event fires — opening an existing skill renders
+  // them with their saved aliases — so hook the element itself: after its
+  // first render, decorate it if it belongs to one of our dialogs.
+  const RowElement = customElements.get("ha-automation-action-row");
+  if (RowElement) {
+    const connected = RowElement.prototype.connectedCallback;
+    RowElement.prototype.connectedCallback = function () {
+      connected?.call(this);
+      Promise.resolve(this.updateComplete ?? null).then(() => {
+        if (insideOurFlow(this)) {
+          lowerHeader(this);
+        }
+      });
+    };
+  }
+
   // After the parent handler has run, ask the row itself what it holds: the
   // answer distinguishes "my stamp never reached itemChanged" from "the row
   // holds the alias and something downstream repaints the header".
@@ -78,28 +144,6 @@
       const path = ev.composedPath();
       const row = path.find((el) => el.tagName === "HA-AUTOMATION-ACTION-ROW");
       const form = path.find((el) => el.tagName === "STEP-FLOW-FORM");
-      // The integration's own schema is the fingerprint: our skill form is
-      // the only one carrying a `capabilities` section with an `actions`
-      // action-selector. Match it in the serialized JSON — the exact shape of
-      // `data_schema` is a serialization detail (a structural destructure
-      // threw live, vm106), but these three tokens together are ours by
-      // construction (_SKILL_SCHEMA). Neither `domain` nor `handler` works:
-      // in a subentry flow both arrive as `[entry_id, subentry_type]`.
-      const ourSchema = (schema) => {
-        if (!schema) {
-          return false;
-        }
-        try {
-          const text = JSON.stringify(schema);
-          return (
-            text.includes('"capabilities"') &&
-            text.includes('"actions"') &&
-            text.includes('"action"')
-          );
-        } catch {
-          return false;
-        }
-      };
       // Logged before any gate: if an event from a row exists, we must see it
       // — with the gate inputs, so a failing gate is visible, not silent.
       if (row) {
@@ -111,6 +155,7 @@
       if (!row || !form || !ourSchema(form.step && form.step.data_schema)) {
         return;
       }
+      lowerHeader(row);
       debug("dialog event", {
         source: path[0] && path[0].tagName,
         value: ev.detail && ev.detail.value,
