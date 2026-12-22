@@ -200,7 +200,14 @@
   // stale empty one must not shadow the live one), walk only their shadows,
   // plant idempotently.
   const pollFlow = () => {
-    const hosts = document.querySelectorAll("dialog-data-entry-flow");
+    // Walk shadow trees: the host sits inside <home-assistant>'s shadow
+    // root, so document.querySelectorAll (light DOM only) finds nothing
+    // (observed live: the poll stayed silent while the console walk from
+    // the same shadow roots saw the form — vm106).
+    const hosts = [];
+    forEachShadow(document.body, (r) => {
+      hosts.push(...r.querySelectorAll("dialog-data-entry-flow"));
+    });
     if (!hosts.length) {
       return;
     }

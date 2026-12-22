@@ -92,7 +92,8 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # row's connect callback ever fired), so a slow targeted poll of the
     # host is the real trigger — and it must scan EVERY host, since a stale
     # empty one must not shadow the live dialog.
-    assert 'document.querySelectorAll("dialog-data-entry-flow")' in source
+    assert 'r.querySelectorAll("dialog-data-entry-flow")' in source
+    assert "forEachShadow(document.body" in source
     assert "setInterval(pollFlow, 1000)" in source
     # Proven path kept: gated row events decorate the row's own shadow too.
     assert "lowerHeader(row)" in source
