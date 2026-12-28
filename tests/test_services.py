@@ -92,7 +92,6 @@ async def add_two_sets(hass) -> ConfigEntry:
 
 def move(hass, entry_id: str, subentry_id: str, target_entry_id: str):
     return services._move_skill(
-        hass,
         ServiceCall(
             hass,
             DOMAIN,
@@ -102,7 +101,7 @@ def move(hass, entry_id: str, subentry_id: str, target_entry_id: str):
                 "subentry_id": subentry_id,
                 "target_entry_id": target_entry_id,
             },
-        ),
+        )
     )
 
 
@@ -111,6 +110,27 @@ def test_the_service_is_registered_once():
         services.async_setup_services(hass)
         services.async_setup_services(hass)  # a second entry setup must not clash
         assert hass.services.has_service(DOMAIN, "move_skill")
+
+    with_hass(scenario)
+
+
+def test_core_calls_the_handler_the_way_the_handler_declares():
+    """Register through the service machinery and call through it: core hands
+    the handler the call alone. A direct handler call with a hand-written
+    signature would pass even when the registered one cannot be called — the
+    first live move on vm106 proved it (2026-12-28)."""
+    async def scenario(hass):
+        await add_two_sets(hass)
+        services.async_setup_services(hass)
+        row_id = next(iter(hass.config_entries.async_get_entry("set-a").subentries))
+        await hass.services.async_call(
+            DOMAIN,
+            "move_skill",
+            {"entry_id": "set-a", "subentry_id": row_id, "target_entry_id": "set-b"},
+            blocking=True,
+        )
+        assert hass.config_entries.async_get_entry("set-a").subentries == {}
+        assert len(hass.config_entries.async_get_entry("set-b").subentries) == 1
 
     with_hass(scenario)
 
@@ -215,7 +235,9 @@ def test_a_move_is_refused_when_the_ids_are_not_ours():
             {"entry_id": "set-a", "subentry_id": row_id, "target_entry_id": "set-a"},
         ):
             with pytest.raises(HomeAssistantError):
-                await services._move_skill(hass, ServiceCall(hass, DOMAIN, "move_skill", bad))
+                await services._move_skill(
+                    ServiceCall(hass, DOMAIN, "move_skill", bad)
+                )
         assert row_id in source.subentries
 
     with_hass(scenario)

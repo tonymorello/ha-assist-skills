@@ -42,7 +42,11 @@ def _skill_set(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
     return entry
 
 
-async def _move_skill(hass: HomeAssistant, call: ServiceCall) -> None:
+async def _move_skill(call: ServiceCall) -> None:
+    # Core calls a service handler with the call alone; the hass object rides
+    # on it. A `(hass, call)` signature registers fine and then fails on the
+    # first live call — seen on vm106, 2026-12-28.
+    hass = call.hass
     source = _skill_set(hass, call.data["entry_id"])
     target = _skill_set(hass, call.data["target_entry_id"])
     if source.entry_id == target.entry_id:
