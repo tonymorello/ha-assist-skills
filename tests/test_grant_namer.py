@@ -128,11 +128,12 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     assert "watchRoot(r)" in source
     assert "!(r instanceof ShadowRoot)" in source
     # Tony's fix for the remaining flash (`1d0a0c8`, verified live on vm106):
-    # the style element must be PREPENDED into the root, never appended — an
-    # appended style left the chip briefly visible before the rule hid it.
-    # The cascade reason is unidentified (nothing higher-specificity competes
-    # on display); the empirical result is the rule. Do not "tidy" prepend
-    # back to appendChild.
+    # the style element must be PREPENDED into the root, never appended.
+    # Reason (Tony's): the component's own CSS precedes the dynamic elements,
+    # so an added chip renders from a style already complete; an appended
+    # sheet wins only on the next pass, re-rendering an already-painted
+    # element — the flash. The style is ready on the first pass only if it
+    # precedes the elements. Do not "tidy" prepend back to appendChild.
     assert "root.prepend(style)" in source
     assert "r.prepend(style)" in source
     assert "appendChild(style)" not in source

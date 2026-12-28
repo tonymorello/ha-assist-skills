@@ -47,11 +47,13 @@
  *    `display` does not inherit across shadow boundaries, so the rule is a
  *    bare selector riding the style element planted into every shadow root of
  *    our dialog — scoping comes from the schema gate, not the selector. The
- *    style element is PREPENDED into the root, not appended: appended it left
- *    the chip briefly visible before the rule hid it, and prepending fixed it
- *    (Tony, `1d0a0c8`, verified live on vm106). Why position mattered is not
- *    identified — no higher-specificity declaration competes on `display` —
- *    keep the prepend.
+ *    style element is PREPENDED into the root, not appended (Tony,
+ *    `1d0a0c8`, verified live on vm106). Reason (Tony's): the component's own
+ *    CSS sits in the shadow root BEFORE the dynamic elements, so the browser
+ *    renders a freshly added chip from a style already complete; a sheet
+ *    appended after that point wins on the next pass, forcing a full
+ *    re-render of an element that had already been painted — the visible
+ *    flash. Prepending puts our rules where the first pass finds them.
  *    Every planted root is also watched for added elements, so a row that
  *    re-renders later (removing a target re-creates the target row's shadow)
  *    is decorated before its first paint, not on the next poll tick.
