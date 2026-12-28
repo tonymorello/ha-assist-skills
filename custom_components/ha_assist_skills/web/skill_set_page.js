@@ -13,11 +13,13 @@
  *    to core (`ha-config-sub-entry-row.ts`): devices, services, entities,
  *    rename, delete — with no extension point. Its handler switches on the
  *    values it knows and ignores anything else, so an inserted item is safe to
- *    answer here. Choosing it opens a small overlay listing the other sets;
- *    the move itself is one call to the integration's `move_skill` service,
- *    which refuses a name or identifier already taken in the destination — and
- *    that refusal is what the overlay then shows. Nothing here is
- *    authoritative: the service is.
+ *    answer here. Rows are scoped by their own `entry.domain` — they render
+ *    inside `ha-config-entry-row`, nested in the page's shadow, and other
+ *    integrations have subentry rows that must stay untouched. Choosing the
+ *    item opens a small overlay listing the other sets; the move itself is one
+ *    call to the integration's `move_skill` service, which refuses a name or
+ *    identifier already taken in the destination — and that refusal is what
+ *    the overlay then shows. Nothing here is authoritative: the service is.
  *
  * Same rails as grant_namer.js: extra frontend JS, shadow walking, re-check on
  * mutation. The overlay lives in the light DOM on purpose — a shadow re-render
@@ -142,9 +144,15 @@
   // --- the row menu -----------------------------------------------------------
   // The item goes in before "Rename"; the dropdown's own `wa-select` is
   // answered for our value only, and the core handler ignores what it does not
-  // know. Insertion is idempotent because lit re-renders the menu.
+  // know. Insertion is idempotent because lit re-renders the menu. The scope
+  // is the row's own entry (`entry.domain`): the rows render inside
+  // `ha-config-entry-row`, a shadow nested in the page's, and other
+  // integrations have subentry rows too — theirs must stay untouched.
 
   const decorateRow = (row) => {
+    if (!row.entry || row.entry.domain !== DOMAIN) {
+      return;
+    }
     const root = row.shadowRoot;
     if (!root) {
       return;
@@ -190,15 +198,20 @@
         button.textContent = ADD_NEW;
       }
     }
-    for (const row of root.querySelectorAll(ROW)) {
-      decorateRow(row);
-    }
   };
 
+  // `querySelectorAll` does not cross shadow boundaries, and the skill rows
+  // live in `ha-config-entry-row` — a shadow nested inside the page's. So
+  // every shadow the walk enters is searched for rows too; the row's own
+  // entry property scopes them, and the shadow-root walk is what reaches the
+  // nested ones.
   const scan = () => {
     forEachShadow(document.body, (root) => {
       for (const page of root.querySelectorAll(PAGE)) {
         decoratePage(page);
+      }
+      for (const row of root.querySelectorAll(ROW)) {
+        decorateRow(row);
       }
     });
   };

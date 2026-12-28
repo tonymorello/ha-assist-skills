@@ -28,12 +28,15 @@ def test_the_shim_loads_once():
 
 
 def test_the_shim_scopes_itself_to_this_integration():
-    """The only page it touches is the one whose own `domain` property is
-    ours — the same self-scoping rule as grant_namer.js, read from the page
-    element's declared properties rather than guessed from the route."""
+    """The button swap happens only on the page whose own `domain` property is
+    ours; the menu item only on rows whose own `entry.domain` is ours — other
+    integrations have subentry rows too (memory banks, STT/TTS rows), and the
+    rows render in a shadow nested inside the entry row, so the walk searches
+    every shadow and the property scopes what it finds."""
     source = js()
     assert f'const DOMAIN = "{DOMAIN}"' in source
     assert 'page.domain !== DOMAIN' in source
+    assert 'row.entry.domain !== DOMAIN' in source
     assert "ha-config-integration-page" in source
 
 
