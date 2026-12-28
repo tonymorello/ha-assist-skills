@@ -128,12 +128,65 @@
   // --- the move overlay -------------------------------------------------------
   // A plain light-DOM overlay: the core dialog helpers are bundled modules,
   // out of reach from extra JS, and a picker over a handful of names does not
-  // need one.
+  // need one. The overlay is built only when there is something to pick; the
+  // lone-set case goes straight to the add panel (its appearance is the
+  // feedback) and errors go to a notice that fades — no intermediate flashes.
+
+  const notice = (text) => {
+    const el = document.createElement("div");
+    el.textContent = text;
+    el.setAttribute(
+      "style",
+      "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:1100;" +
+        "background:var(--card-background-color,#1c1c1c);" +
+        "color:var(--primary-text-color,#fff);padding:10px 16px;border-radius:8px;" +
+        "font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:80vw"
+    );
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  };
+
+  const listTargets = async (row) => {
+    // `config_entries/get` with a domain filter — the call core's own
+    // `getConfigEntries` data helper makes (`hass.callWS` is the
+    // documented one-shot; there is no `connection.callMessage`).
+    const entries = await theHass().callWS({
+      type: "config_entries/get",
+      domain: DOMAIN,
+    });
+    return (entries || []).filter((e) => e.entry_id !== row.entry.entry_id);
+  };
 
   const openMove = async (row) => {
     const hass = theHass();
     const sub = row.data && row.data.subEntry;
     if (!hass || !sub) {
+      return;
+    }
+
+    let targets;
+    try {
+      targets = await listTargets(row);
+    } catch (err) {
+      notice(`Could not list the skill sets: ${err.message || err}`);
+      return;
+    }
+
+    if (!targets.length) {
+      // No destination exists: open the add panel through the page's own
+      // button — the panel opening is the feedback — and the watcher moves
+      // the skill when the set is saved.
+      const button = lastPage && lastPage.__gsnAddButton;
+      if (!button) {
+        notice("There is no other skill set to move to yet.");
+        return;
+      }
+      pendingMove = {
+        entry_id: row.entry.entry_id,
+        subentry_id: sub.subentry_id,
+        since: Date.now(),
+      };
+      button.click();
       return;
     }
 
@@ -164,72 +217,34 @@
     });
     document.body.appendChild(overlay);
 
-    const fill = async () => {
-      let entries;
-      try {
-        // `config_entries/get` with a domain filter — the call core's own
-        // `getConfigEntries` data helper makes (`hass.callWS` is the
-        // documented one-shot; there is no `connection.callMessage`).
-        entries = await hass.callWS({ type: "config_entries/get", domain: DOMAIN });
-      } catch (err) {
-        body.textContent = `Could not list the skill sets: ${err.message || err}`;
-        return;
-      }
-      const targets = (entries || []).filter(
-        (e) => e.entry_id !== row.entry.entry_id
+    for (const target of targets) {
+      const item = document.createElement("div");
+      item.setAttribute("role", "button");
+      item.setAttribute(
+        "style",
+        "padding:10px 8px;cursor:pointer;border-radius:8px"
       );
-      if (!targets.length) {
-        // No destination exists: open the add panel through the page's own
-        // button and let the watcher move the skill when the set is saved.
-        const button = lastPage && lastPage.__gsnAddButton;
-        if (!button) {
-          body.textContent = "There is no other skill set to move to yet.";
-          return;
-        }
-        body.textContent =
-          "No other skill set yet — opening the panel to add one. " +
-          "Your skill moves there once you save.";
-        pendingMove = {
-          entry_id: row.entry.entry_id,
-          subentry_id: sub.subentry_id,
-          since: Date.now(),
-        };
-        setTimeout(() => {
+      item.textContent = target.title || target.entry_id;
+      item.addEventListener("mouseenter", () => {
+        item.style.background = "var(--dark-hover-color, rgba(0,0,0,.08))";
+      });
+      item.addEventListener("mouseleave", () => {
+        item.style.background = "";
+      });
+      item.addEventListener("click", async () => {
+        try {
+          await hass.callService(DOMAIN, "move_skill", {
+            entry_id: row.entry.entry_id,
+            subentry_id: sub.subentry_id,
+            target_entry_id: target.entry_id,
+          });
           overlay.remove();
-          button.click();
-        }, 700);
-        return;
-      }
-      for (const target of targets) {
-        const item = document.createElement("div");
-        item.setAttribute("role", "button");
-        item.setAttribute(
-          "style",
-          "padding:10px 8px;cursor:pointer;border-radius:8px"
-        );
-        item.textContent = target.title || target.entry_id;
-        item.addEventListener("mouseenter", () => {
-          item.style.background = "var(--dark-hover-color, rgba(0,0,0,.08))";
-        });
-        item.addEventListener("mouseleave", () => {
-          item.style.background = "";
-        });
-        item.addEventListener("click", async () => {
-          try {
-            await hass.callService(DOMAIN, "move_skill", {
-              entry_id: row.entry.entry_id,
-              subentry_id: sub.subentry_id,
-              target_entry_id: target.entry_id,
-            });
-            overlay.remove();
-          } catch (err) {
-            body.textContent = err.message || String(err);
-          }
-        });
-        body.appendChild(item);
-      }
-    };
-    fill();
+        } catch (err) {
+          body.textContent = err.message || String(err);
+        }
+      });
+      body.appendChild(item);
+    }
   };
 
   // --- the row menu -----------------------------------------------------------
