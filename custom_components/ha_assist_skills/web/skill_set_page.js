@@ -197,14 +197,23 @@
         "display:flex;align-items:center;justify-content:center"
     );
     const card = document.createElement("div");
+    // Core dialog numbers, read from the live bundle on vm106: content
+    // padding `--dialog-content-padding` falls back to `--ha-space-6` (24px),
+    // radius to `--ha-border-radius-3xl` (24px), the small preset is 320px.
+    // Using the variables means the overlay tracks the theme, not a frozen copy.
     card.setAttribute(
       "style",
       "background:var(--card-background-color,#fff);color:var(--primary-text-color,#222);" +
-        "border-radius:12px;padding:16px;min-width:280px;max-width:90vw;" +
+        "border-radius:var(--ha-dialog-border-radius,var(--ha-border-radius-3xl,24px));" +
+        "padding:var(--dialog-content-padding,var(--ha-space-6,24px));" +
+        "min-width:min(320px,90vw);max-width:90vw;" +
         "max-height:80vh;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)"
     );
     const title = document.createElement("div");
-    title.setAttribute("style", "font-weight:500;font-size:16px;margin-bottom:8px");
+    title.setAttribute(
+      "style",
+      "font-weight:500;font-size:16px;margin-bottom:var(--ha-space-4,16px)"
+    );
     title.textContent = `Move "${sub.title}" to another skill set`;
     const body = document.createElement("div");
     card.appendChild(title);
@@ -222,7 +231,7 @@
       item.setAttribute("role", "button");
       item.setAttribute(
         "style",
-        "padding:10px 8px;cursor:pointer;border-radius:8px"
+        "padding:12px;cursor:pointer;border-radius:8px"
       );
       item.textContent = target.title || target.entry_id;
       item.addEventListener("mouseenter", () => {

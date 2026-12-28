@@ -93,9 +93,15 @@ def test_the_picker_lists_sets_from_core_and_never_this_rows_own():
 
 def test_the_overlay_lives_in_the_light_dom():
     """A dialog inside a shadow is stranded when lit re-renders that shadow;
-    the overlay is appended to the document instead."""
+    the overlay is appended to the document instead. Its padding and radius
+    reference core's own variables (`--dialog-content-padding`→`--ha-space-6`,
+    `--ha-border-radius-3xl`, small preset 320px — values read from the live
+    bundle on vm106), so it sits like a core dialog and follows the theme."""
     source = js()
     assert "document.body.appendChild(overlay)" in source
+    assert "var(--dialog-content-padding,var(--ha-space-6,24px))" in source
+    assert "var(--ha-dialog-border-radius,var(--ha-border-radius-3xl,24px))" in source
+    assert "min-width:min(320px,90vw)" in source
 
 
 def test_a_lone_set_moves_through_the_add_panel():
