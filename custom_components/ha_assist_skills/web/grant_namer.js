@@ -150,8 +150,12 @@
     root.appendChild(style);
   };
 
+  // Only shadow roots carry our rules: a style element or a light-DOM host
+  // needs none, and planting into them made our OWN plant a fresh mutation
+  // inside a watched root — style into style, callback after callback, an
+  // infinite cascade that froze the UI (observed live, vm106, 2026-12-28).
   const plantStyle = (r) => {
-    if (r.querySelector("[data-gsn-style]")) {
+    if (!(r instanceof ShadowRoot) || r.querySelector("[data-gsn-style]")) {
       return false;
     }
     const style = document.createElement("style");
@@ -166,11 +170,14 @@
   // until the next poll tick — observed live as a brief flash (vm106,
   // 2026-12-28). Mutation callbacks are microtasks that run before the next
   // paint, so watching every planted root for added elements lands the rules
-  // in a freshly created shadow root before its chip is ever visible. The
-  // poll stays as the backstop for roots that existed before we ever looked.
+  // in a freshly created shadow root before its chip is ever visible.
+  // Observers fire once more when a plant lands inside a watched root;
+  // plantStyle/watchRoot accept only ShadowRoots, so that follow-up record
+  // terminates instead of chaining (see above). The poll stays as the
+  // backstop for roots that existed before we ever looked.
   const observedRoots = new WeakSet();
   const watchRoot = (r) => {
-    if (observedRoots.has(r)) {
+    if (!(r instanceof ShadowRoot) || observedRoots.has(r)) {
       return;
     }
     observedRoots.add(r);

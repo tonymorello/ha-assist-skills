@@ -115,11 +115,18 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # 2026-12-28). Every planted root must also be watched for added
     # elements; Mutation callbacks are microtasks and run before the paint,
     # so the rules land in a fresh shadow root before its chip is visible.
-    # The poll stays as the backstop, not the mechanism.
+    # The poll stays as the backstop, not the mechanism. And the watcher must
+    # terminate: our own plant is a mutation inside the watched root, so if
+    # plantStyle accepted the added <style> node as a root it would nest a
+    # style inside a style, each triggering another callback — observed live
+    # as a frozen frontend (vm106, 2026-12-28). Only ShadowRoots are planted
+    # into and watched, so the follow-up record the plant itself produces is
+    # a no-op.
     assert "observedRoots = new WeakSet()" in source
     assert ".observe(r, { childList: true, subtree: true })" in source
     assert "rec.addedNodes" in source
     assert "watchRoot(r)" in source
+    assert "!(r instanceof ShadowRoot)" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:
     # path body/home-assistant/dialog-data-entry-flow; opening a dialog
