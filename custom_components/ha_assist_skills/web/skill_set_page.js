@@ -20,7 +20,10 @@
  *    item opens a small overlay listing the other sets; the move itself is one
  *    call to the integration's `move_skill` service, which refuses a name or
  *    identifier already taken in the destination — and that refusal is what
- *    the overlay then shows. Nothing here is authoritative: the service is.
+ *    the overlay then shows. When there is no other set yet, the item opens
+ *    the core add panel (clicking the page's own button) and completes the
+ *    move when the new set is saved. Nothing here is authoritative: the
+ *    service is.
  *
  * Same rails as grant_namer.js: extra frontend JS, shadow walking, re-check on
  * mutation. The overlay lives in the light DOM on purpose — a shadow re-render
@@ -58,6 +61,68 @@
   const theHass = () => {
     const app = document.querySelector("home-assistant");
     return app && app.hass;
+  };
+
+  // --- when there is nowhere to move yet --------------------------------------
+  // With exactly one set the page's own add button opens the core flow
+  // dialog — the same click the human would make — and the watcher below
+  // completes the move the moment the new set is saved. If the dialog closes
+  // without one, the promise is dropped: nothing moved, nothing lost. The
+  // dialog element is `dialog-data-entry-flow` (frontend 20261223.0).
+
+  let pendingMove = null;
+  let lastPage = null;
+
+  const hasFlowDialog = () => {
+    let found = false;
+    forEachShadow(document.body, (root) => {
+      if (root.querySelector("dialog-data-entry-flow")) {
+        found = true;
+      }
+    });
+    return found;
+  };
+
+  const checkPending = async () => {
+    if (!pendingMove) {
+      return;
+    }
+    const want = pendingMove;
+    if (!hasFlowDialog()) {
+      // Abandoned — forgiven only after a grace for the dialog to open.
+      if (Date.now() - want.since > 5000) {
+        pendingMove = null;
+      }
+      return;
+    }
+    const h = theHass();
+    if (!h) {
+      return;
+    }
+    let entries;
+    try {
+      entries = await h.callWS({ type: "config_entries/get", domain: DOMAIN });
+    } catch (err) {
+      return;
+    }
+    const fresh = (entries || []).find(
+      (e) => e.entry_id !== want.entry_id && e.source === "user"
+    );
+    if (!fresh) {
+      return;
+    }
+    pendingMove = null;
+    try {
+      await h.callService(DOMAIN, "move_skill", {
+        entry_id: want.entry_id,
+        subentry_id: want.subentry_id,
+        target_entry_id: fresh.entry_id,
+      });
+    } catch (err) {
+      // The new set took this skill's name, so the ordinary rule refused the
+      // move and the skill stays where it was. Both sets are editable now;
+      // that is the way to resolve it.
+    }
   };
 
   // --- the move overlay -------------------------------------------------------
@@ -114,7 +179,25 @@
         (e) => e.entry_id !== row.entry.entry_id
       );
       if (!targets.length) {
-        body.textContent = "There is no other skill set to move to yet.";
+        // No destination exists: open the add panel through the page's own
+        // button and let the watcher move the skill when the set is saved.
+        const button = lastPage && lastPage.__gsnAddButton;
+        if (!button) {
+          body.textContent = "There is no other skill set to move to yet.";
+          return;
+        }
+        body.textContent =
+          "No other skill set yet — opening the panel to add one. " +
+          "Your skill moves there once you save.";
+        pendingMove = {
+          entry_id: row.entry.entry_id,
+          subentry_id: sub.subentry_id,
+          since: Date.now(),
+        };
+        setTimeout(() => {
+          overlay.remove();
+          button.click();
+        }, 700);
         return;
       }
       for (const target of targets) {
@@ -206,9 +289,15 @@
     if (!root) {
       return;
     }
+    lastPage = page;
     for (const button of root.querySelectorAll("ha-button")) {
-      if (button.textContent.trim() === ADD_OLD) {
+      const label = button.textContent.trim();
+      if (label === ADD_OLD) {
         button.textContent = ADD_NEW;
+        page.__gsnAddButton = button;
+      } else if (label === ADD_NEW) {
+        // Keep the live reference: lit re-renders replace the element.
+        page.__gsnAddButton = button;
       }
     }
   };
@@ -233,11 +322,14 @@
   // moment later; a mutation observer plus a slow re-check covers both, and
   // lit's own re-renders (which drop the inserted item) are picked up the same
   // way. Every operation here checks before it changes, so re-scanning is
-  // harmless.
+  // harmless. The pending-move watcher rides the same interval.
   new MutationObserver(scan).observe(document.body, {
     childList: true,
     subtree: true,
   });
-  setInterval(scan, 1000);
+  setInterval(() => {
+    scan();
+    checkPending();
+  }, 1000);
   scan();
 })();

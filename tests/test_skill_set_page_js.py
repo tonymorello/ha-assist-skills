@@ -96,3 +96,19 @@ def test_the_overlay_lives_in_the_light_dom():
     the overlay is appended to the document instead."""
     source = js()
     assert "document.body.appendChild(overlay)" in source
+
+
+def test_a_lone_set_moves_through_the_add_panel():
+    """With exactly one set there is nothing to list: the shim opens the core
+    add panel by clicking the page's own button — the same click the human
+    would make — remembers the row, and moves the skill when a new entry with
+    source \"user\" appears. An abandoned dialog drops the promise after a
+    grace; the flow dialog is `dialog-data-entry-flow` (frontend 20261223.0),
+    read from source."""
+    source = js()
+    assert "pendingMove" in source
+    assert 'querySelector("dialog-data-entry-flow")' in source
+    assert "__gsnAddButton" in source
+    assert "button.click()" in source
+    assert 'e.source === "user"' in source
+    assert "Your skill moves there once you save" in source

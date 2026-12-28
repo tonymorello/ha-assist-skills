@@ -169,13 +169,16 @@ key, the code's prose — because renaming them serves no reader.
 (`ha-config-sub-entry-row.ts`, frontend tag 20261223.0): devices, services,
 entities, rename, delete — hardcoded, its handler switching on the values it
 knows and ignoring anything else. That ignore is the extension point we use:
-the page shim inserts a "Move to another skill set" item and answers it, opening
+the page shim inserts a "Move skill" item and answers it, opening
 a light-DOM overlay listing the other sets. Core has no move API, so the move is
 the pair — `services.py` registers `move_skill` as add-to-target, remove-from-
 source, carrying the row's data unchanged. What stops a move is the flow's own
 rule: a name or identifier already taken in the destination, refused there so
 two skills never arrive under one name the assistant routes on. Rows written
-before slugs were stored hold none; those are told apart by name alone.
+before slugs were stored hold none; those are told apart by name alone. When
+there is no destination yet, the overlay opens the core add panel — clicking
+the page's own button — and a watcher completes the move once the new set is
+saved; a panel closed without one drops the promise, and nothing moved.
 
 A row may overrule the derived name. Home Assistant's action editor has always
 offered **Rename** and **Add note** on each row's menu, writing `alias` and

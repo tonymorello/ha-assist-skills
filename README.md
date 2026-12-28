@@ -61,7 +61,8 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    reads about the tool. A name you set by hand is never overwritten. Each
    skill is a row with Home Assistant's native edit and delete — and a
    **Move** item that carries it to another skill set, refusing a name the
-   other set already uses.
+   other set already uses. With no other set yet, it opens the add panel and
+   moves the skill when you save.
 3. Enable the skill set **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 
