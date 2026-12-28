@@ -337,22 +337,29 @@ Two things the cache does not give us are handled rather than hidden:
 
 The rules that keep it small, in the order they are enforced:
 
-1. **One action per bundle, at save.** A second skill granting an action another
-   row already grants is refused, and the message names the row that owns it. The
-   assistant would be offered one tool either way; the friction points the author at
-   the capability that exists instead of letting them fork it silently.
+1. **A name means one tool, at save.** Identity is the offered name plus the
+   declaration — the action id and its fixed parameters (`model.declaration_key`,
+   canonicalised JSON so key order cannot fake a difference). Two skills writing
+   the same declaration are not a collision: it is a *redeclaration*, modular
+   sharing, kept in each row so the capability survives the deletion of either;
+   identical copies collapse when the bundle is offered (Tony, 2026-12-28). The
+   same name claimed with a different declaration is refused, and the message
+   names the row that owns the name — the author either renames or matches the
+   existing declaration.
    *Variants were considered and rejected* (Tony, 2026-12-18): two skills pinning the
-   same action to different values — `type=hourly` and `type=twice_daily`, say — would
-   need distinct names, because a tool is named after its action and a model cannot
-   route two functions that share one name (LiteLLM tolerates it — probed, HTTP 200 —
-   the OpenAI spec does not). The derived-name scheme (`…__hourly`) buys a second tool
-   for something the first tool already offers: leave that field open and the enum
-   carries both choices, with the procedure saying which to ask for. A pin means
+   same action to different values — `type=hourly` and `type=twice_daily`, say — under
+   one name could not exist, because a model cannot route two functions that share one
+   name (LiteLLM tolerates it — probed, HTTP 200 — the OpenAI spec does not). Under
+   distinct names they are now allowed (the 2026-12-28 ruling narrows the refusal to
+   the name), but the answer is still to leave the differing field open: one tool, the
+   enum carries both choices, the procedure says which to ask for. A pin means
    *decided*; something the model is meant to choose is not a pin. Where two variants
    genuinely differ in what they do, they are two scripts.
-2. **Skills reference, not re-grant.** A procedure says "call
-   `weather__get_forecasts`"; one row owns the grant. The index lists the names, so
-   the assistant knows what exists before it reads anything.
+2. **Skills name only what they may call.** A procedure names the tools its own
+   skill declares, or tools Home Assistant offers globally; naming another skill's
+   tool is an authoring error — read that skill, or redeclare the tool identically.
+   The index lists each skill's names under that skill, so the assistant knows what
+   exists before it reads anything.
 3. **Existence, at save and at call.** The step checks the id against
    `helpers/service.async_get_all_descriptions(hass)` — the same registry
    `search_actions` reads — so a typo costs a dialog, not a silent failure three
@@ -362,9 +369,22 @@ The rules that keep it small, in the order they are enforced:
 4. **Grants are compiled per API instance**, from the current rows: an edit changes
    what the next prompt offers with no re-registration, and an action that is gone
    simply stops being offered.
-5. **Equality is the action id.** `MergedAPI` dedupes merged tools by equality, so
-   two bundles granting the same action hand the model one tool, not two namespaced
-   copies.
+5. **Equality is the tool identity.** `MergedAPI` dedupes merged tools by equality,
+   so a tool redeclared across bundles hands the model one copy, not two namespaced
+   duplicates; the same action pinned differently stays two tools with two names.
+
+**When a tool enters.** A skill's tools are coupled to it: an instance offers the
+reader alone, and the read is what joins them. `skills_read` runs inside the chat
+log's context, so it reaches the API instance Home Assistant pinned to this
+conversation (core's `current_chat_log` contextvar) and appends the skill's tools
+to that live list; core resolves tool names from the instance at call time, so a
+tool is callable in the same turn that read its skill. The read is also recorded
+against the conversation id — the instance itself is cached per conversation so
+providers can cache the prompt, which is why the join happens at the read rather
+than the next build — and an instance rebuilt later starts from what that
+conversation unlocked. Nothing in core or in the agent integration changes; the
+same-turn call hinges on the endpoint accepting tool names it was not shown on
+the wire, which is the accepted consequence of an unconstrained local endpoint.
 
 Calling it follows core's own `CallActionTool`: the fields go as the action's data,
 the target goes as `target` — so an area or a device becomes its entities the way a
@@ -440,11 +460,19 @@ changes — `model.parse_bundle` is already the only reader.
   grant under the skill that grants it (kebab-case skill ids, core's
   `{domain}__{name}` for callables), a description assembled where the registry is
   silent, the target passed through for core to resolve, responses asked for only
-  where the action can answer, per-bundle uniqueness with the owner named, the
-  action's own name as the tool name, equality so two bundles granting one action
+  where the action can answer, per-bundle name uniqueness with the owner named —
+  an identical redeclaration accepted as sharing (0.7.0), the
+  action's own name as the tool name, equality so two bundles redeclaring one tool
   offer it once, and existence checked at save and at call. Aiming at the exact gap
   observed on VM106 — a voice assistant with no path to `weather.get_forecasts`.
   Not yet exercised in a live turn.
+- **B8 — tools coupled to the skill.** Done in code (0.7.0, Tony's ruling
+  2026-12-28): identity is name plus declaration (`declaration_key`), tools enter
+  the registry only when their skill is read, and the read joins them to the live
+  session instance through core's `current_chat_log` contextvar — callable in the
+  same turn, no change to core or to the agent integration. Per-conversation read
+  state so a rebuilt instance does not walk backwards. The same-turn call hinges on
+  the endpoint accepting names it was not shown; VM106 is the test.
 - **B7 — agents authoring skills, and a review surface.** Deferred until the next
   live run shows what agents actually want to write.
 
@@ -457,7 +485,7 @@ correct it.
 
 ## Verification
 
-- `tests/` run against core 2026.12 in the ha-assist-memory venv — 201 tests: model
+- `tests/` run against core 2026.12 in the ha-assist-memory venv — 206 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
 (bodies absent, and the capability note only when a skill declares one), reference
 resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
@@ -472,7 +500,12 @@ accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the
 grants keeping the id picked and whatever the author filled in — a filled field
 is absent from the model's schema and the call uses the author's value,
 the form refusing a value that is not an action id, an action the registry does not
-know, a grant another row owns — with that row named — and more than the cap,
+know, a name claimed as a different tool than its owner declares — naming that
+owner — and more than the cap, while the identical redeclaration is accepted as
+sharing, tools gated on the read: a fresh session offers the reader alone, a read
+joins the skill's tools to the live instance through core's `current_chat_log`
+contextvar, the read belongs to its conversation and survives an instance rebuild,
+and a read outside a conversation claims nothing,
 granted tools built against a real service registry and called through it
 (the action's own fields and selectors offered, the target passed as a target and
 reaching the handler that way, a response asked for only when `supports_response`
@@ -547,7 +580,7 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-201 tests pass locally; the flow is driven directly, including the single-screen
+206 tests pass locally; the flow is driven directly, including the single-screen
 form, the collapsed box, and the reference block under the procedure field, and
 the strings guards assert the keys the frontend reads (including `sections.*`)
 and that no value carries a literal brace.

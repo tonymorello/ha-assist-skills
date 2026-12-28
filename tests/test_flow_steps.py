@@ -492,15 +492,37 @@ def test_a_skill_grants_at_most_the_stated_number(registry):
     assert "8" in result["description_placeholders"]["reasons"]
 
 
-def test_a_second_skill_cannot_grant_what_the_first_one_has(registry):
-    """The message names the skill that owns the action: the author is pointed at
-    the capability that exists instead of being told it is busy."""
+def test_a_second_skill_redeclaring_a_tool_is_allowed(registry):
+    """Same action, same parameters: sharing, not a collision. The row keeps its
+    own copy — the capability must survive the deletion of either skill — and
+    the assistant is offered the tool once all the same."""
     entry = FakeEntry(
         {"k1": make_skill("k1", "Morning Round", actions=["weather.get_forecasts"])}
     )
     result = add_skill(entry, grants=["weather.get_forecasts"])
 
-    assert result["errors"] == {"base": "action_taken"}
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_ACTIONS] == [
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"}
+    ]
+
+
+def test_a_second_skill_claiming_a_name_with_a_different_tool_is_refused(registry):
+    """The same name with different fixed parameters is two tools under one
+    name; the message names who owns the name, so the author can either rename
+    or match the existing declaration."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Morning Round",
+                actions=[{"action": "weather.get_forecasts", "data": {"type": "hourly"}}],
+            )
+        }
+    )
+    result = add_skill(entry, grants=["weather.get_forecasts"])
+
+    assert result["errors"] == {"base": "tool_name_taken"}
     assert result["description_placeholders"]["granted_by"] == "Morning Round"
 
 

@@ -18,6 +18,18 @@ Home Assistant already exposes — a script, an entity, `homeassistant__search_a
 declare a tool, and that is the one thing here that runs something: the action
 the author wrote, with the fields the author wrote, and nothing else. The agent
 still decides when to call it.
+
+A skill's tools are gated on reading it: an instance offers `skills_read` and
+nothing else until a skill has been read in that conversation. The read joins
+the skill's tools to the session's live API instance — `read_skill` runs inside
+the chat log's context, and core resolves tool names from that instance at call
+time — so a tool is callable in the same turn that read its skill, with nothing
+changed in core or in the agent integration. Home Assistant pins the instance
+per conversation (ChatLog caches it so providers can cache the prompt), which
+is why the join happens at the read, not at the next build: reading records
+the skill against the conversation id so an instance rebuilt later — after a
+restart, a changed cache key — still starts from what that conversation
+unlocked.
 """
 
 from __future__ import annotations
@@ -33,8 +45,8 @@ from homeassistant.helpers import config_validation as cv, llm
 
 from .const import CONF_API_ID, DOMAIN
 from .model import (
+    Skill,
     SkillBundle,
-    all_grants,
     find_skill,
     index_text,
     parse_bundle,
@@ -47,14 +59,36 @@ from .tools import grant_tools
 _LOGGER = logging.getLogger(__name__)
 
 
+def _active_session() -> tuple[str | None, Any | None]:
+    """The conversation id, and the API instance of the running chat log.
+
+    Core sets `conversation.chat_log.current_chat_log` around every request,
+    and a tool call runs inside it — that is how a read reaches the session
+    Home Assistant pinned to this conversation. Outside a conversation (a
+    task entity, a test) there is none, which callers treat as no unlocking.
+    """
+    try:
+        from homeassistant.components.conversation.chat_log import (  # noqa: PLC0415
+            current_chat_log,
+        )
+    except ImportError:  # a core without the contextvar: reads stay page-only
+        return None, None
+    chat_log = current_chat_log.get()
+    if chat_log is None:
+        return None, None
+    return chat_log.conversation_id, getattr(chat_log, "llm_api", None)
+
+
 class ReadSkillTool(llm.Tool):
-    """Return one skill's full procedure, rendered."""
+    """Return one skill's full procedure, rendered, and unlock its tools."""
 
     name = "skills_read"
     title = "Read a skill"
     description = (
-        "Return a skill's full procedure, rendered. Pass the slug from the "
-        "Skills section. Read it before acting on a task it covers."
+        "Return a skill's full procedure, rendered, and make the tools listed "
+        "under it callable. Pass the slug from the Skills section. Read it "
+        "before acting on a task it covers — the tools join this session the "
+        "moment you read, so you may call them in the same turn."
     )
     annotations = llm.ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -66,10 +100,18 @@ class ReadSkillTool(llm.Tool):
         }
     )
 
-    def __init__(self, bundle_provider: Callable[[], SkillBundle]) -> None:
+    def __init__(
+        self,
+        bundle_provider: Callable[[], SkillBundle],
+        on_read: Callable[[Skill], list[str]] | None = None,
+    ) -> None:
         # A callable, not a snapshot: a prompt built from stale rows would read
         # a skill the human has since edited away.
         self._bundle = bundle_provider
+        # What a read unlocks: names joined to the live session, if any. Held
+        # as a callback so the tool stays a reader and the state lives with
+        # the API that owns the bundle.
+        self._on_read = on_read
 
     @staticmethod
     def _error(message: str) -> llm.ToolResult:
@@ -95,9 +137,14 @@ class ReadSkillTool(llm.Tool):
                 f"The skill '{skill.slug}' could not be rendered: {err}. "
                 "A human needs to correct it in the Assist Skills integration page."
             )
-        return llm.ToolResult(
-            data={"slug": skill.slug, "name": skill.name, "body": body}
-        )
+        # Unlock before answering: the tool call itself is what joins the
+        # session, and the result stating what became callable is the model's
+        # cue to use it now. Names already in the session are not repeated.
+        unlocked = self._on_read(skill) if self._on_read is not None else []
+        data: dict[str, Any] = {"slug": skill.slug, "name": skill.name, "body": body}
+        if unlocked:
+            data["tools"] = unlocked
+        return llm.ToolResult(data=data)
 
 
 class EntryAPI(llm.API):
@@ -111,6 +158,12 @@ class EntryAPI(llm.API):
     ) -> None:
         super().__init__(hass=hass, id=api_id, name=f"Skills: {entry.title}")
         self._entry = entry
+        # conversation id -> the slugs read in it. Home Assistant pins one API
+        # instance per conversation, so this is what a rebuilt instance reads
+        # to start from where the conversation left off: unlocking never walks
+        # backwards. It lives here rather than in the chat log because the
+        # instance itself is the stateful object and this API owns it.
+        self._read: dict[str, set[str]] = {}
 
     def _bundle(self) -> SkillBundle:
         """Re-read the rows: a prompt and a reader must see the current state."""
@@ -121,21 +174,58 @@ class EntryAPI(llm.API):
             _LOGGER.error("Assist Skills: %s", err)
         return bundle
 
+    def _unlock(self, skill: Skill) -> list[str]:
+        """Record the read, and join this skill's tools to the live session.
+
+        The read runs inside the chat log's context, so the session's instance
+        is reachable through core's contextvar. Core resolves a tool name from
+        that instance at call time, so tools appended here are callable in the
+        same turn that read their skill, and the next request's wire re-forms
+        from the same list — nothing in core or the agent integration changes.
+        A name the session already holds is left alone: two skills sharing a
+        tool by redeclaration share the one copy already there.
+        """
+        conversation_id, instance = _active_session()
+        if conversation_id is None:
+            # Not a conversation: no session to join. The read still returns
+            # the procedure, which is all a task entity asked for.
+            return []
+        self._read.setdefault(conversation_id, set()).add(skill.slug)
+        if instance is None:
+            return []
+        present = {tool.name for tool in instance.tools}
+        added = [
+            tool
+            for tool in grant_tools(self.hass, skill.grants)
+            if tool.name not in present
+        ]
+        instance.tools.extend(added)
+        return [tool.name for tool in added]
+
     @override
     async def async_get_api_instance(
         self, llm_context: llm.LLMContext
     ) -> llm.APIInstance:
         bundle = self._bundle()
 
-        # An entry with no skills stays visible with no tools: the assistant
-        # learns the bundle exists and that a human has to fill it, rather than
-        # guessing.
-        tools = [] if not bundle.skills else [ReadSkillTool(self._bundle)]
+        # A skill's tools enter the registry only after the skill has been
+        # read. A fresh instance therefore offers the reader alone; one
+        # rebuilt for a conversation that already read skills starts with
+        # those skills' tools, from the read state.
+        tools = [] if not bundle.skills else [ReadSkillTool(self._bundle, self._unlock)]
+        conversation_id, _ = _active_session()
+        read = self._read.get(conversation_id, ()) if conversation_id else set()
+        if read:
+            tools.extend(
+                grant_tools(
+                    self.hass,
+                    [g for s in bundle.skills if s.slug in read for g in s.grants],
+                )
+            )
         # The actions the bundle grants become tools here, per instance, read from
         # the live registry: an edited skill changes what the assistant is offered
         # on its next prompt with no re-registration, and an action that stops
         # existing simply stops being offered.
-        tools.extend(grant_tools(self.hass, all_grants(bundle)))
         return llm.APIInstance(
             api=self,
             api_prompt=index_text(bundle),

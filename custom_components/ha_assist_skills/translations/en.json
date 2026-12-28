@@ -41,12 +41,12 @@
           "sections": {
             "available": {
               "name": "Available tools",
-              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\n{tools}",
+              "description": "Every tool this bundle offers, from every skill across all bundles. Each skill's own tools become callable when the assistant reads that skill. A procedure may name what appears here and tools Home Assistant offers on its own, not another skill's; picks made in the box below join this list after the save.\n{tools}",
               "data": {}
             },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares become callable when the assistant reads the skill. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
               "data": {
                 "actions": "Tools"
               }
@@ -69,12 +69,12 @@
           "sections": {
             "available": {
               "name": "Available tools",
-              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\n{tools}",
+              "description": "Every tool this bundle offers, from every skill across all bundles. Each skill's own tools become callable when the assistant reads that skill. A procedure may name what appears here and tools Home Assistant offers on its own, not another skill's; picks made in the box below join this list after the save.\n{tools}",
               "data": {}
             },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares become callable when the assistant reads the skill. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
               "data": {
                 "actions": "Tools"
               }
@@ -92,11 +92,10 @@
         "body_too_long": "That procedure is over 20000 characters. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",
         "skill_invalid": "That skill was not accepted: {reasons}",
         "action_invalid": "An action is picked, not typed: choose it from the list Home Assistant provides. {reasons}",
-        "action_taken": "{granted_by} already grants that action. Name it in this procedure instead of granting it twice — the assistant would be offered one tool either way. {reasons}",
         "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this bundle is enabled for, so keep a skill to the few it actually needs. {reasons}",
         "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
         "tool_name_invalid": "That tool name is not valid. A name uses only lowercase letters, digits, _ and -, up to 64 characters.",
-        "tool_name_taken": "Another tool in this bundle is already offered under that name. Rename one of the rows.",
+        "tool_name_taken": "{granted_by} already offers that name as a different tool. Rename this row so each name means one tool; declaring the same action and parameters identically is sharing, not a collision. {reasons}",
         "tool_note_too_long": "That note is too long. A note is at most 1024 characters."
       }
     }

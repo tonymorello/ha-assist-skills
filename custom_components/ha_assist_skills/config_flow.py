@@ -58,13 +58,14 @@ from .const import (
 )
 from .model import (
     Grant,
-    action_owners,
+    declaration_key,
     grants_of_row,
     normalize_tool_name,
     offered_name,
     skill_record,
     stored_slug,
     tool_name,
+    tool_owners,
     valid_tool_name,
     validate_grants,
     validate_skill,
@@ -244,13 +245,15 @@ class SkillSubentryFlow(_RefusingFlow):
                 taken.add(slug)
         return taken
 
-    def _granted_action_owners(self, exclude_id: str | None) -> dict[str, str]:
-        """Actions this bundle already grants, and the skill that grants each.
+    def _granted_tool_owners(
+        self, exclude_id: str | None
+    ) -> dict[str, tuple[str, str]]:
+        """Which tool each offered name means in this bundle, and who wrote it.
 
-        A capability belongs to the bundle, not to the row that wrote it: a second
-        skill that wants the same thing names it in its procedure rather than
-        granting it again. The edited row is excluded so saving an edit is not a
-        collision with itself.
+        A name belongs to one tool; a matching declaration is agreement — a
+        second skill redeclaring a shared capability is modular, not a
+        collision — and anything else is the conflict the step refuses. The
+        edited row is excluded so saving an edit is not a conflict with itself.
         """
         records = [
             skill_record(sub)
@@ -258,25 +261,7 @@ class SkillSubentryFlow(_RefusingFlow):
             if getattr(sub, "subentry_type", None) == SUBENTRY_TYPE_SKILL
             and sub.subentry_id != exclude_id
         ]
-        return action_owners(records)
-
-    def _granted_tool_names(self, exclude_id: str | None) -> set[str]:
-        """Names this bundle already offers — renamed or derived, either.
-
-        A bundle must offer each tool under one name only: two rows sharing a
-        name would leave a procedure unable to say which tool it means. Derived
-        names are unique by construction (actions are unique in a bundle), so
-        this set only ever blocks a Rename onto a name another row holds.
-        """
-        names: set[str] = set()
-        for sub in self._get_entry().subentries.values():
-            if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
-                continue
-            if sub.subentry_id == exclude_id:
-                continue
-            for grant in grants_of_row(sub.data.get(CONF_ACTIONS)):
-                names.add(offered_name(grant))
-        return names
+        return tool_owners(records)
 
     async def _unknown_actions(self, actions: list[str]) -> list[str]:
         """Actions the registry does not know, as the sentences to show.
@@ -348,22 +333,22 @@ class SkillSubentryFlow(_RefusingFlow):
         self, user_input: dict[str, Any], exclude_id: str | None, step: str
     ) -> SubentryFlowResult | None:
         """Hold what was picked, or refuse it."""
-        owners = self._granted_action_owners(exclude_id)
+        owners = self._granted_tool_owners(exclude_id)
         picks = (user_input.get("capabilities") or {}).get("actions")
         grants, refused = validate_grants(picks, owners)
         if refused:
             # The reasons are exact phrases from validate_grants — the same seam
             # _take_skill uses, matched rather than guessed at.
             action, why = next(iter(refused.items()))
-            if why.startswith("already granted"):
-                error = "action_taken"
+            if why.startswith("already offered"):
+                error = "tool_name_taken"
             elif why.startswith("a skill grants at most"):
                 error = "actions_too_many"
             elif why.startswith("its note is over"):
                 error = "tool_note_too_long"
             else:
                 error = "action_invalid"
-            granted_by = why.split("'")[1] if why.startswith("already granted") else ""
+            granted_by = why.split("'")[1] if why.startswith("already offered") else ""
             schema = _skill_schema(self._active_tool_names())
             return self._refuse_with_reasons(
                 step,
@@ -391,13 +376,12 @@ class SkillSubentryFlow(_RefusingFlow):
 
         # Names last: they belong only to what survived the other checks. A
         # Rename must be a name a provider accepts — slugifying free text would
-        # silently break the procedure that names it — and no two tools of one
-        # bundle may share a name, whether it was chosen or derived.
-        taken_names = self._granted_tool_names(exclude_id)
-        used: set[str] = set()
+        # silently break the procedure that names it — and a name may mean one
+        # tool: taking a name another row holds is allowed only when this row
+        # declares exactly that tool, which is sharing, not a collision.
         for grant in grants:
             # Case is corrected here, once: the stored row, the offered name,
-            # and the collision check all see the same lowercase text.
+            # and the identity check all see the same lowercase text.
             name = (
                 normalize_tool_name(grant.alias)
                 if grant.alias
@@ -417,7 +401,8 @@ class SkillSubentryFlow(_RefusingFlow):
                     ],
                     placeholders=self._reference(),
                 )
-            if name in taken_names or name in used:
+            owner = owners.get(name)
+            if owner is not None and owner[0] != declaration_key(grant):
                 schema = _skill_schema(self._active_tool_names())
                 return self._refuse_with_reasons(
                     step,
@@ -425,12 +410,14 @@ class SkillSubentryFlow(_RefusingFlow):
                     user_input,
                     "tool_name_taken",
                     [
-                        f"'{name}' is already a tool name in this bundle. "
-                        "Rename one of the rows so each tool has its own.",
+                        f"'{name}' means a different tool in this bundle. "
+                        "Rename this row so each name means one tool, or "
+                        "declare exactly the action and parameters the other "
+                        "row declares.",
                     ],
+                    granted_by=owner[1],
                     placeholders=self._reference(),
                 )
-            used.add(name)
             # Every row that saves carries its name: an unnamed row is stored
             # under the canonical name it was offered, so the row itself shows
             # what the assistant calls it, and changing it later is the same

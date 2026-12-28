@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from conftest import FakeEntry, make_skill, replace_row, with_hass
 
+from homeassistant.components.conversation import chat_log as chat_log_module
 from homeassistant.helpers import llm
 
 from ha_assist_skills.const import CONF_API_ID, CONF_BODY
@@ -416,15 +417,145 @@ def instance_of(entry, prepare=None):
     return with_hass(run)
 
 
-def test_a_granted_action_is_offered_beside_the_reader():
+class FakeChatLog:
+    """The part a read touches: the conversation id to key the read state by,
+    and the API instance the session is running — the object the read joins."""
+
+    conversation_id = "01TESTCONVERSATION"
+
+    def __init__(self):
+        self.llm_api = None
+
+
+def read_in_session(entry, skill, prepare=None):
+    """Build a session's instance, read a skill through it, return both."""
+
+    def drive(api, chat_log, hass):
+        if prepare is not None:
+            prepare(hass)
+
+        async def run():
+            instance = await api.async_get_api_instance(context())
+            chat_log.llm_api = instance
+            result = await instance.tools[0].async_call(
+                hass,
+                llm.ToolInput(tool_name="skills_read", tool_args={"skill": skill}),
+                context(),
+            )
+            return instance, result
+
+        return run()
+
+    return session(entry, drive)
+
+
+def session(entry, fn):
+    """Run `fn(api, chat_log, hass)` with a chat log set, as a conversation
+    does — the contextvar is what makes the read reach the session."""
+
+    async def run(hass):
+        api = EntryAPI(hass, entry, api_id_for(entry))
+        chat_log = FakeChatLog()
+        token = chat_log_module.current_chat_log.set(chat_log)
+        try:
+            return await fn(api, chat_log, hass)
+        finally:
+            chat_log_module.current_chat_log.reset(token)
+
+    return with_hass(run)
+
+
+def test_a_granted_tool_is_offered_only_after_its_skill_is_read():
+    """Tools are coupled to the skill: a fresh session sees the reader alone,
+    even when the action is registered and granted."""
     instance = instance_of(entry_with(GRANTING), register_forecasts)
+    assert [t.name for t in instance.tools] == ["skills_read"]
+
+
+def test_reading_a_skill_joins_its_tools_to_the_session():
+    """The read is the unlock: the tool lands in the live instance the call is
+    running through, and the result names what became callable."""
+    instance, result = read_in_session(entry_with(GRANTING), "weather-today", register_forecasts)
     assert [t.name for t in instance.tools] == ["skills_read", "weather__get_forecasts"]
+    assert result.data["tools"] == ["weather__get_forecasts"]
+
+
+def test_a_read_in_one_conversation_unlocks_only_that_conversation():
+    """Read state belongs to the session, never to the bundle: another
+    conversation starts from nothing."""
+    entry = entry_with(GRANTING)
+
+    def drive(api, chat_log, hass):
+        register_forecasts(hass)
+
+        async def run():
+            instance = await api.async_get_api_instance(context())
+            chat_log.llm_api = instance
+            await instance.tools[0].async_call(
+                hass,
+                llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather-today"}),
+                context(),
+            )
+            other = FakeChatLog()
+            other.conversation_id = "01OTHERCONVERSATION"
+            chat_log_module.current_chat_log.set(other)
+            return await api.async_get_api_instance(context())
+
+        return run()
+
+    rebuilt = session(entry, drive)
+    assert [t.name for t in rebuilt.tools] == ["skills_read"]
+
+
+def test_a_rebuilt_instance_starts_from_what_the_conversation_read():
+    """The instance may be rebuilt — a restart, a changed cache key — and the
+    conversation keeps what it unlocked: unlocking never walks backwards."""
+    entry = entry_with(GRANTING)
+
+    def drive(api, chat_log, hass):
+        register_forecasts(hass)
+
+        async def run():
+            instance = await api.async_get_api_instance(context())
+            chat_log.llm_api = instance
+            await instance.tools[0].async_call(
+                hass,
+                llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather-today"}),
+                context(),
+            )
+            return await api.async_get_api_instance(context())
+
+        return run()
+
+    rebuilt = session(entry, drive)
+    assert [t.name for t in rebuilt.tools] == ["skills_read", "weather__get_forecasts"]
+
+
+def test_a_read_without_a_session_unlocks_nothing_extra():
+    """Outside a conversation — a task entity, a test — the read returns the
+    procedure and claims no session to join."""
+
+    async def run(hass):
+        register_forecasts(hass)
+        api = EntryAPI(hass, entry_with(GRANTING), api_id_for(entry_with(GRANTING)))
+        instance = await api.async_get_api_instance(context())
+        result = await instance.tools[0].async_call(
+            hass,
+            llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather-today"}),
+            context(),
+        )
+        return instance.tools, result
+
+    tools, result = with_hass(run)
+    assert [t.name for t in tools] == ["skills_read"]
+    assert result.error is False
+    assert "tools" not in result.data
 
 
 def test_the_granted_tool_is_the_actions_own_description_and_fields():
     """Nothing here was authored by us: the text and the options are what the
     integration that owns the action published."""
-    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    instance, _ = read_in_session(entry_with(GRANTING), "weather-today", register_forecasts)
     granted = instance.tools[1]
     from probatio import to_openapi
 
@@ -435,38 +566,57 @@ def test_the_granted_tool_is_the_actions_own_description_and_fields():
     assert spec["required"] == ["type"]
 
 
-def test_an_edited_grant_reaches_the_next_prompt():
-    """Tools are built per instance, from the current rows: changing what a skill
-    grants needs no reload, and the next turn is offered the new action."""
+def test_an_edited_grant_reaches_the_next_instance():
+    """Tools are built per instance, from the current rows: changing what a
+    skill grants needs no reload — a rebuilt instance for the same conversation
+    offers the new action, from the read that already happened."""
     entry = entry_with(GRANTING)
 
-    def prepare(hass):
+    def drive(api, chat_log, hass):
         register_forecasts(hass)
         hass.services.async_register("light", "turn_on", lambda call: None)
-        entry.subentries["k1"] = replace_row(
-            entry.subentries["k1"], actions=["light.turn_on"]
-        )
 
-    instance = instance_of(entry, prepare)
-    assert [t.name for t in instance.tools] == ["skills_read", "light__turn_on"]
+        async def run():
+            instance = await api.async_get_api_instance(context())
+            chat_log.llm_api = instance
+            await instance.tools[0].async_call(
+                hass,
+                llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather-today"}),
+                context(),
+            )
+            entry.subentries["k1"] = replace_row(
+                entry.subentries["k1"], actions=["light.turn_on"]
+            )
+            rebuilt = await api.async_get_api_instance(context())
+            return [t.name for t in rebuilt.tools]
+
+        return run()
+
+    assert session(entry, drive) == ["skills_read", "light__turn_on"]
 
 
 def test_a_granted_action_that_is_gone_is_simply_not_offered():
     """A bundle whose action no longer exists hands the assistant nothing extra
-    rather than a tool that only fails."""
-    instance = instance_of(entry_with(GRANTING))
+    rather than a tool that only fails — not on the read, and not after it."""
+    instance, result = read_in_session(entry_with(GRANTING), "weather-today")
     assert [t.name for t in instance.tools] == ["skills_read"]
+    assert "tools" not in result.data
 
 
 def test_a_skill_with_no_grants_offers_nothing_extra():
-    instance = instance_of(entry_with(make_skill("k1", "Weather today")), register_forecasts)
+    instance, result = read_in_session(
+        entry_with(make_skill("k1", "Weather today")), "weather-today", register_forecasts
+    )
     assert [t.name for t in instance.tools] == ["skills_read"]
+    assert "tools" not in result.data
 
 
-def merged_api(api_ids: list[tuple[str, str, list]], prepare=None):
+def merged_api(api_ids: list[tuple[str, str, list]], prepare=None, read_skill=None):
     """Two bundles merged the way a conversation merges the APIs its profile
     enables — which is where duplicate grants would show up twice. The APIs are
-    built inside the instance, because their grants are read from its registry."""
+    built inside the instance, because their grants are read from its registry.
+    `read_skill` unlocks it through each bundle first, under one chat log: the
+    merged build then carries what both conversations unlocked."""
 
     async def run(hass):
         if prepare is not None:
@@ -475,6 +625,23 @@ def merged_api(api_ids: list[tuple[str, str, list]], prepare=None):
             EntryAPI(hass, entry_with(*rows, title=title, api_id=api_id), api_id)
             for api_id, title, rows in api_ids
         ]
+        if read_skill is not None:
+            chat_log = FakeChatLog()
+            token = chat_log_module.current_chat_log.set(chat_log)
+            try:
+                for api in apis:
+                    instance = await api.async_get_api_instance(context())
+                    chat_log.llm_api = instance
+                    await instance.tools[0].async_call(
+                        hass,
+                        llm.ToolInput(tool_name="skills_read", tool_args={"skill": read_skill}),
+                        context(),
+                    )
+                # The merged build happens inside the same session: an instance
+                # seeds from the conversation it is being built for.
+                return await llm.MergedAPI(apis).async_get_api_instance(context())
+            finally:
+                chat_log_module.current_chat_log.reset(token)
         return await llm.MergedAPI(apis).async_get_api_instance(context())
 
     return with_hass(run)
@@ -489,6 +656,7 @@ def test_two_bundles_granting_the_same_action_offer_it_once():
             ("ha_assist_skills_forecasts", "Forecasts", [GRANTING]),
         ],
         register_forecasts,
+        read_skill="weather-today",
     )
     assert [t.name for t in instance.tools].count("weather__get_forecasts") == 1
 
@@ -508,7 +676,9 @@ def test_a_provider_can_render_a_granted_tool():
 
     from probatio import to_openapi
 
-    instance = instance_of(entry_with(GRANTING), register_forecasts)
+    instance, _ = read_in_session(
+        entry_with(GRANTING), "weather-today", register_forecasts
+    )
     granted = instance.tools[1]
     schema = to_openapi(granted.parameters, custom_serializer=instance.custom_serializer)
     payload = json.dumps(
