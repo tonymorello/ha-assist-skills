@@ -37,6 +37,15 @@
  *    lowercase` rules in the dialog's shadow roots — parent-side, because
  *    the property inherits across shadow boundaries and needs no cooperation
  *    from the rows. Display-only; automations keep core's look.
+ *  - Display: a target-taking action with no target shows a red
+ *    "No Target Set" chip. In an automation that means the action will call
+ *    nothing; in a skill grant an open target is the design — the assistant
+ *    chooses it at call time — so the chip is a false alarm. Inside our own
+ *    dialogs only, the script hides the chip's error variant. The chip is a
+ *    `.target` element carrying `.error` inside `ha-automation-row-targets`'s
+ *    shadow (`ha-automation-row-targets.ts::_renderTargetBadge`, 2026.12);
+ *    `display` does not inherit across shadow boundaries, so the rule rides
+ *    the same style element planted into every shadow root of our dialog.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -94,6 +103,10 @@
     // ha-form-expandable (html`<p>${description}</p>`), so paragraph breaks
     // written as \n\n in strings.json collapse without this.
     "p { white-space: pre-wrap; }",
+    // An open target is intentional here, so the chip's "no target" error
+    // state is not one. Scoped to the target row on purpose: a missing
+    // entity's chip lives there too, and nothing else uses .target.error.
+    "ha-automation-row-targets .target.error { display: none; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {

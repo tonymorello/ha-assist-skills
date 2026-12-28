@@ -91,6 +91,15 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # Section descriptions are plain text (lit interpolation, not markdown),
     # so the \n\n paragraph breaks need white-space: pre-wrap to render.
     assert "p { white-space: pre-wrap; }" in source
+    # The "No Target Set" chip is core's error state for an action that takes
+    # a target but has none (ha-automation-row-targets.ts::_renderTargetBadge
+    # renders a .target element with .error when the target is empty and
+    # required). A skill grant with an open target is the design, so the chip
+    # is a false alarm here. `display` does NOT inherit across shadow
+    # boundaries like text-transform does, so the rule lives inside the same
+    # planted style — every shadow root of the dialog gets it — and is scoped
+    # to the target row so no other dialog element is touched.
+    assert "ha-automation-row-targets .target.error { display: none; }" in source
     assert "MutationObserver" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:
