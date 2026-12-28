@@ -31,10 +31,10 @@ from ha_assist_skills.const import (
     SUBENTRY_TYPE_SKILL,
 )
 from ha_assist_skills.model import (
-    action_ids_of_row,
     Grant,
+    declaration_key,
     grants_of_row,
-    action_owners,
+    tool_owners,
     all_actions,
     find_skill,
     is_action,
@@ -574,12 +574,28 @@ def test_the_same_action_picked_twice_grants_one_tool():
     assert not refused
 
 
-def test_a_second_skill_cannot_grant_the_same_action():
-    """The assistant would be offered one tool either way; the second grant says
-    nothing new, and the message names who owns it."""
-    ids, refused = granted(WEATHER_ACTION, owners={WEATHER_ACTION: "Morning Round"})
+def test_a_second_skill_redeclaring_the_same_tool_shares_it():
+    """Same action, same parameters, same name: not a collision but a
+    redeclaration — modular skills sharing one capability. The grant is kept in
+    this row as written, so deleting either skill leaves the other's copy."""
+    same = declaration_key(Grant(WEATHER_ACTION))
+    ids, refused = granted(
+        WEATHER_ACTION, owners={offered_name(Grant(WEATHER_ACTION)): (same, "Morning Round")}
+    )
+    assert [g.action for g in ids] == [WEATHER_ACTION]
+    assert not refused
+
+
+def test_a_name_claimed_with_a_different_tool_is_refused():
+    """One name means one tool: same name with different fixed parameters is a
+    collision, and the message names who owns the name."""
+    other = declaration_key(Grant(WEATHER_ACTION))
+    ids, refused = granted(
+        {"action": WEATHER_ACTION, "data": {"type": "hourly"}},
+        owners={offered_name(Grant(WEATHER_ACTION)): (other, "Morning Round")},
+    )
     assert ids == []
-    assert refused[WEATHER_ACTION] == "already granted by 'Morning Round'"
+    assert refused[WEATHER_ACTION].startswith("already offered by 'Morning Round'")
 
 
 def test_a_skill_grants_at_most_the_stated_number():
@@ -591,21 +607,18 @@ def test_a_skill_grants_at_most_the_stated_number():
     assert "at most" in refused[f"example.action_{MAX_ACTIONS_PER_SKILL}"]
 
 
-def test_a_half_written_row_still_occupes_what_it_names():
-    """The form refuses a duplicate against rows that are themselves broken, so an
-    unreadable row must not make its action look free."""
-    assert action_ids_of_row(["weather.get_forecasts", {"no_action": 1}, 7]) == [WEATHER_ACTION]
-    assert action_ids_of_row([{"action": "script.morning_report"}]) == ["script.morning_report"]
-    assert action_ids_of_row(None) == []
-
-
-def test_the_owners_of_a_bundle_are_the_rows_that_grant_each_action():
+def test_a_half_written_row_contributes_no_owner():
+    """A row that cannot be read names nothing: an unreadable row must not
+    occupy a tool name, and valid rows still contribute theirs."""
     records = [
         skill_record(make_skill("k1", "Morning Round", actions=[WEATHER_ACTION])),
         skill_record(make_skill("k2", "Severe weather", actions=["light.turn_on"])),
-        skill_record(make_skill("k3", "Broken", actions=["not-an-action"])),
+        skill_record(make_skill("k3", "Broken", actions=["not-an-action", 7])),
     ]
-    assert action_owners(records) == {WEATHER_ACTION: "Morning Round", "light.turn_on": "Severe weather"}
+    assert tool_owners(records) == {
+        "weather__get_forecasts": (declaration_key(Grant(WEATHER_ACTION)), "Morning Round"),
+        "light__turn_on": (declaration_key(Grant("light.turn_on")), "Severe weather"),
+    }
 
 
 def test_a_granted_action_is_recorded_on_the_row_it_belongs_to():
@@ -628,16 +641,19 @@ def test_a_skill_gathers_the_actions_it_grants():
     assert [g.action for g in skill.grants] == [WEATHER_ACTION]
 
 
-def test_a_skill_refuses_a_grant_another_skill_in_the_bundle_has():
+def test_a_skill_refuses_a_name_that_means_another_tool():
+    """A redeclaration of the same tool is sharing (see validate_grants); the
+    refusal here is the same name with a different declaration — the bundle
+    message names the skill that owns the name."""
     _, errors = validate_skill(
         {
             "name": "Weather Today",
             "description": "Use when the user asks about this.",
             "body": "# Procedure\nDo the thing.",
-            "actions": [WEATHER_ACTION],
+            "actions": [{"action": WEATHER_ACTION, "data": {"type": "hourly"}}],
         },
         set(),
-        {WEATHER_ACTION: "Morning Round"},
+        {"weather__get_forecasts": (declaration_key(Grant(WEATHER_ACTION)), "Morning Round")},
     )
     assert any(WEATHER_ACTION in e and "Morning Round" in e for e in errors)
 
@@ -654,9 +670,10 @@ def test_the_bundle_grants_each_action_once_in_row_order():
     assert all_actions(bundle) == [WEATHER_ACTION, "light.turn_on"]
 
 
-def test_an_action_granted_by_two_stored_rows_is_reported_once():
-    """A row written by hand, or edited before this rule existed: the bundle still
-    loads, and the second row is told the action is already granted."""
+def test_two_stored_rows_redeclaring_one_tool_load_and_offer_once():
+    """A row written by hand, or edited before this rule existed: modular
+    sharing. Both rows load, the tool is offered once, and either row can be
+    deleted with the other's copy still standing."""
     bundle, errors = parse_bundle(
         "Weather",
         [
@@ -664,8 +681,9 @@ def test_an_action_granted_by_two_stored_rows_is_reported_once():
             skill_record(make_skill("k2", "Weather today", actions=[WEATHER_ACTION])),
         ],
     )
+    assert not errors
     assert all_actions(bundle) == [WEATHER_ACTION]
-    assert any("Morning Round" in e for e in errors)
+    assert [s.name for s in bundle.skills] == ["Morning Round", "Weather today"]
 
 
 def test_the_index_tells_the_assistant_the_grants_are_called_by_their_own_names():

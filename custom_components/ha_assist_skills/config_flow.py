@@ -58,13 +58,13 @@ from .const import (
 )
 from .model import (
     Grant,
-    action_owners,
+    declaration_key,
     grants_of_row,
     normalize_tool_name,
-    offered_name,
     skill_record,
     stored_slug,
     tool_name,
+    tool_owners,
     valid_tool_name,
     validate_grants,
     validate_skill,
@@ -106,27 +106,32 @@ _SKILL_FIELDS: dict[Any, Any] = {
 }
 
 
-def _skill_schema(active_tools: list[str]) -> vol.Schema:
-    """The merged form: the skill's text, a read-only mirror of the tools the
-    assistant holds right now when there are any, then the picker in a box.
+def _skill_schema(*, open_box: bool = False) -> vol.Schema:
+    """The merged form: the skill's text, then the picker in a box.
 
-    The mirror sits where the old reference line lived — between the procedure
-    and the picker — because it is read while writing, not acted on. An empty
-    section carries nothing: heading and description only. It is built from
-    stored rows every time the form opens, so it cannot drift from what the
-    tools seam will offer — it is the same read.
+    Nothing mirrors the bundle's tools — a skill declares its own, and the
+    picker shows the row's own picks. The box itself is attached here: a
+    section carrying Home Assistant's own ActionSelector, collapsed by
+    default — capabilities are the author's last decision, not the first
+    thing the dialog shows. `open_box` opens it over picks the form is
+    already carrying: a row's stored grants, or a refused submit's picks.
+    That is the work in progress, and a closed box would hide it.
+    Nothing about an action is typed — the tool a grant becomes is built
+    from the action's own registry entry (see tools.py).
     """
-    fields = dict(_SKILL_FIELDS)
-    if active_tools:
-        fields[vol.Optional("available")] = section(vol.Schema({}), {"collapsed": True})
-    fields[vol.Optional("capabilities")] = section(
-        vol.Schema({vol.Optional("actions"): ActionSelector()}), {"collapsed": True}
+    return vol.Schema(
+        {
+            **_SKILL_FIELDS,
+            vol.Optional("capabilities"): section(
+                vol.Schema({vol.Optional("actions"): ActionSelector()}),
+                {"collapsed": not open_box},
+            ),
+        }
     )
-    return vol.Schema(fields)
 
-# The shape with no active tools anywhere — what a first skill sees. Kept as a
-# name because it is also the honest empty case the tests check against.
-_SKILL_SCHEMA = _skill_schema([])
+# The shape a first skill sees. Kept as a name because it is also the honest
+# empty case the tests check against.
+_SKILL_SCHEMA = _skill_schema()
 
 # The skill form writes its row from the validated skill, field by field — see
 # _write_row. Nothing here enumerates the stored keys.
@@ -244,13 +249,15 @@ class SkillSubentryFlow(_RefusingFlow):
                 taken.add(slug)
         return taken
 
-    def _granted_action_owners(self, exclude_id: str | None) -> dict[str, str]:
-        """Actions this bundle already grants, and the skill that grants each.
+    def _granted_tool_owners(
+        self, exclude_id: str | None
+    ) -> dict[str, tuple[str, str]]:
+        """Which tool each offered name means in this bundle, and who wrote it.
 
-        A capability belongs to the bundle, not to the row that wrote it: a second
-        skill that wants the same thing names it in its procedure rather than
-        granting it again. The edited row is excluded so saving an edit is not a
-        collision with itself.
+        A name belongs to one tool; a matching declaration is agreement — a
+        second skill redeclaring a shared capability is modular, not a
+        collision — and anything else is the conflict the step refuses. The
+        edited row is excluded so saving an edit is not a conflict with itself.
         """
         records = [
             skill_record(sub)
@@ -258,25 +265,7 @@ class SkillSubentryFlow(_RefusingFlow):
             if getattr(sub, "subentry_type", None) == SUBENTRY_TYPE_SKILL
             and sub.subentry_id != exclude_id
         ]
-        return action_owners(records)
-
-    def _granted_tool_names(self, exclude_id: str | None) -> set[str]:
-        """Names this bundle already offers — renamed or derived, either.
-
-        A bundle must offer each tool under one name only: two rows sharing a
-        name would leave a procedure unable to say which tool it means. Derived
-        names are unique by construction (actions are unique in a bundle), so
-        this set only ever blocks a Rename onto a name another row holds.
-        """
-        names: set[str] = set()
-        for sub in self._get_entry().subentries.values():
-            if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
-                continue
-            if sub.subentry_id == exclude_id:
-                continue
-            for grant in grants_of_row(sub.data.get(CONF_ACTIONS)):
-                names.add(offered_name(grant))
-        return names
+        return tool_owners(records)
 
     async def _unknown_actions(self, actions: list[str]) -> list[str]:
         """Actions the registry does not know, as the sentences to show.
@@ -297,40 +286,31 @@ class SkillSubentryFlow(_RefusingFlow):
                 unknown.append(f"'{action}' is not an action Home Assistant knows.")
         return unknown
 
-    def _active_tool_names(self) -> list[str]:
-        """Every tool the assistant can call right now: the grants of every
-        skill row of every enabled bundle, spelled as the author must write
-        them. Read live from stored rows; the mirror cannot drift."""
-        names: list[str] = []
-        for entry in self.hass.config_entries.async_entries(DOMAIN):
-            # ConfigEntry carries `disabled_by`, not a `disabled` flag: any
-            # reason at all means the bundle offers nothing.
-            if entry.disabled_by is not None:
-                continue
-            for sub in entry.subentries.values():
-                if getattr(sub, "subentry_type", None) != SUBENTRY_TYPE_SKILL:
-                    continue
-                for grant in grants_of_row(sub.data.get(CONF_ACTIONS)):
-                    name = offered_name(grant)
-                    if name not in names:
-                        names.append(name)
-        return sorted(names)
-
     def _reference(self) -> dict[str, str]:
         """The placeholders the merged form needs: on an edit, the identifier
-        naming which skill this is, and the list the mirror box renders."""
+        naming which skill this is."""
         placeholders = {}
         if self._slug is not None:
             placeholders["slug"] = self._slug
-        tools = self._active_tool_names()
-        if tools:
-            placeholders["tools"] = "\n".join(f"- {name}" for name in tools)
         return placeholders
+
+    def _form_schema(self, carrying: dict[str, Any] | None = None) -> vol.Schema:
+        """The skill form, its picker box open when the form carries picks.
+
+        A row's stored grants and a refused submit's picks are the work the
+        author is doing inside the box, so the box opens on them. A form
+        carrying nothing — a new skill — opens closed.
+        """
+        picks = (carrying or {}).get("capabilities")
+        if isinstance(picks, dict):
+            picks = picks.get("actions")
+        return _skill_schema(open_box=bool(picks) or bool(self._granted))
 
     def _skill_form(
         self, step: str, suggested: dict[str, Any] | None
     ) -> SubentryFlowResult:
-        """The one form: the skill's text, with the picker in a collapsed box.
+        """The one form: the skill's text, with the picker box below it —
+        closed over an empty row, open over the picks it carries.
 
         The picker opens on what the row already grants, in the shape the editor
         itself writes: passing bare ids opens it on an empty list, and the
@@ -339,7 +319,7 @@ class SkillSubentryFlow(_RefusingFlow):
         return self.async_show_form(
             step_id=step,
             data_schema=self.add_suggested_values_to_schema(
-                _skill_schema(self._active_tool_names()), suggested,
+                self._form_schema(suggested), suggested,
             ),
             description_placeholders=self._reference(),
         )
@@ -348,23 +328,23 @@ class SkillSubentryFlow(_RefusingFlow):
         self, user_input: dict[str, Any], exclude_id: str | None, step: str
     ) -> SubentryFlowResult | None:
         """Hold what was picked, or refuse it."""
-        owners = self._granted_action_owners(exclude_id)
+        owners = self._granted_tool_owners(exclude_id)
         picks = (user_input.get("capabilities") or {}).get("actions")
         grants, refused = validate_grants(picks, owners)
         if refused:
             # The reasons are exact phrases from validate_grants — the same seam
             # _take_skill uses, matched rather than guessed at.
             action, why = next(iter(refused.items()))
-            if why.startswith("already granted"):
-                error = "action_taken"
+            if why.startswith("already offered"):
+                error = "tool_name_taken"
             elif why.startswith("a skill grants at most"):
                 error = "actions_too_many"
             elif why.startswith("its note is over"):
                 error = "tool_note_too_long"
             else:
                 error = "action_invalid"
-            granted_by = why.split("'")[1] if why.startswith("already granted") else ""
-            schema = _skill_schema(self._active_tool_names())
+            granted_by = why.split("'")[1] if why.startswith("already offered") else ""
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,
@@ -379,7 +359,7 @@ class SkillSubentryFlow(_RefusingFlow):
         # registry read, and an empty pick is the normal way to finish a skill.
         unknown = await self._unknown_actions([grant.action for grant in grants]) if grants else []
         if unknown:
-            schema = _skill_schema(self._active_tool_names())
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,
@@ -391,20 +371,19 @@ class SkillSubentryFlow(_RefusingFlow):
 
         # Names last: they belong only to what survived the other checks. A
         # Rename must be a name a provider accepts — slugifying free text would
-        # silently break the procedure that names it — and no two tools of one
-        # bundle may share a name, whether it was chosen or derived.
-        taken_names = self._granted_tool_names(exclude_id)
-        used: set[str] = set()
+        # silently break the procedure that names it — and a name may mean one
+        # tool: taking a name another row holds is allowed only when this row
+        # declares exactly that tool, which is sharing, not a collision.
         for grant in grants:
             # Case is corrected here, once: the stored row, the offered name,
-            # and the collision check all see the same lowercase text.
+            # and the identity check all see the same lowercase text.
             name = (
                 normalize_tool_name(grant.alias)
                 if grant.alias
                 else tool_name(grant.action)
             )
             if grant.alias and not valid_tool_name(name):
-                schema = _skill_schema(self._active_tool_names())
+                schema = self._form_schema(user_input)
                 return self._refuse_with_reasons(
                     step,
                     schema,
@@ -417,20 +396,23 @@ class SkillSubentryFlow(_RefusingFlow):
                     ],
                     placeholders=self._reference(),
                 )
-            if name in taken_names or name in used:
-                schema = _skill_schema(self._active_tool_names())
+            owner = owners.get(name)
+            if owner is not None and owner[0] != declaration_key(grant):
+                schema = self._form_schema(user_input)
                 return self._refuse_with_reasons(
                     step,
                     schema,
                     user_input,
                     "tool_name_taken",
                     [
-                        f"'{name}' is already a tool name in this bundle. "
-                        "Rename one of the rows so each tool has its own.",
+                        f"'{name}' means a different tool in this bundle. "
+                        "Rename this row so each name means one tool, or "
+                        "declare exactly the action and parameters the other "
+                        "row declares.",
                     ],
+                    granted_by=owner[1],
                     placeholders=self._reference(),
                 )
-            used.add(name)
             # Every row that saves carries its name: an unnamed row is stored
             # under the canonical name it was offered, so the row itself shows
             # what the assistant calls it, and changing it later is the same
@@ -531,7 +513,7 @@ class SkillSubentryFlow(_RefusingFlow):
                 error = "body_too_long"
             else:
                 error = "skill_invalid"
-            schema = _skill_schema(self._active_tool_names())
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,

@@ -129,9 +129,13 @@ target, showing the action's real fields with their real controls. Nothing is ty
 about a capability — no name, no description, no parameter list, and therefore
 nothing to keep in sync when an integration changes its action.
 
-The dialog is one screen: the skill's text, with the picker in a collapsed box
-below it (`data_entry_flow.section(..., {"collapsed": True})` — Home Assistant's
-own expandable section, the same control integrations use for advanced options).
+The dialog is one screen: the skill's text, with the picker in a box below it
+(`data_entry_flow.section(..., {"collapsed": ...})` — Home Assistant's own
+expandable section, the same control integrations use for advanced options).
+The flag follows the form's content: closed over nothing — a new skill, an
+empty row — and open over picks the form is already carrying: a row's stored
+grants, or a refused submit's. The collapsed default protects the reading
+case; hiding the work in progress would not.
 A picker step before the writing step was the earlier shape, on the reasoning
 that a name cannot be known before its pick; what replaced it is the naming
 rule: a grant becomes a tool named for the domain and method in one fixed
@@ -139,14 +143,12 @@ spelling (`weather.get_forecasts` becomes `weather__get_forecasts`), stated in
 the box. A reference line under the procedure field once printed the exact
 names wherever the flow knew them — an edit's stored grants, or a refused
 submit's picks; it was removed as redundant, since the grant box shows the
-rows and the frontend namer stamps their names on them. What replaced it is
-a read-only mirror: when any tool is active anywhere, the form carries an
-empty `available` section between the procedure and the picker whose
-description is the list (`{tools}`, built by `_active_tool_names` from every
-enabled bundle's stored rows — the same read the tools seam makes, so it
-cannot drift). An empty section serializes as an expandable with no fields;
-heading and description are all it renders. With nothing active it is not
-added at all — an empty box would promise a list and show none.
+rows and the frontend namer stamps their names on them. What replaced it —
+a read-only mirror: an empty `available` section between the procedure and
+the picker whose description was the tool list, built live from every
+enabled bundle's stored rows — was itself removed in 0.8.0 as redundant:
+with tools loading with the bundle, the picker shows each row's own
+declaration and the declared tools ride every prompt anyway.
 This is
 the trade the collapsed box makes knowingly: a core form cannot re-render while
 the author types, so a fresh pick's name appears after the save rather than as
@@ -154,6 +156,29 @@ it is made. A procedure that names something the picks cannot produce is still
 caught — one submit, refusal, picks and reasons all still on screen. An edit
 opens on the whole row, its identifier in the description, because one form
 now holds both halves.
+
+**What the human is shown.** The visible term for a config entry is "skill
+set" (Tony, 2026-12-28): dialog strings, the README, and the core page all say
+it. The core button label (`ui.panel.config.integrations.integration_page.add_entry`
+— "Add entry") is not overridable from an integration, so `web/skill_set_page.js`
+replaces that text inside the page element whose own `domain` is ours, and
+nowhere else. Internal names stay neutral — `parse_bundle`, the `bundle_name`
+key, the code's prose — because renaming them serves no reader.
+
+**Moving a skill between sets.** The skill row's menu belongs to core
+(`ha-config-sub-entry-row.ts`, frontend tag 20261223.0): devices, services,
+entities, rename, delete — hardcoded, its handler switching on the values it
+knows and ignoring anything else. That ignore is the extension point we use:
+the page shim inserts a "Move skill" item and answers it, opening
+a light-DOM overlay listing the other sets. Core has no move API, so the move is
+the pair — `services.py` registers `move_skill` as add-to-target, remove-from-
+source, carrying the row's data unchanged. What stops a move is the flow's own
+rule: a name or identifier already taken in the destination, refused there so
+two skills never arrive under one name the assistant routes on. Rows written
+before slugs were stored hold none; those are told apart by name alone. When
+there is no destination yet, the overlay opens the core add panel — clicking
+the page's own button — and a watcher completes the move once the new set is
+saved; a panel closed without one drops the promise, and nothing moved.
 
 A row may overrule the derived name. Home Assistant's action editor has always
 offered **Rename** and **Add note** on each row's menu, writing `alias` and
@@ -337,22 +362,29 @@ Two things the cache does not give us are handled rather than hidden:
 
 The rules that keep it small, in the order they are enforced:
 
-1. **One action per bundle, at save.** A second skill granting an action another
-   row already grants is refused, and the message names the row that owns it. The
-   assistant would be offered one tool either way; the friction points the author at
-   the capability that exists instead of letting them fork it silently.
+1. **A name means one tool, at save.** Identity is the offered name plus the
+   declaration — the action id and its fixed parameters (`model.declaration_key`,
+   canonicalised JSON so key order cannot fake a difference). Two skills writing
+   the same declaration are not a collision: it is a *redeclaration*, modular
+   sharing, kept in each row so the capability survives the deletion of either;
+   identical copies collapse when the bundle is offered (Tony, 2026-12-28). The
+   same name claimed with a different declaration is refused, and the message
+   names the row that owns the name — the author either renames or matches the
+   existing declaration.
    *Variants were considered and rejected* (Tony, 2026-12-18): two skills pinning the
-   same action to different values — `type=hourly` and `type=twice_daily`, say — would
-   need distinct names, because a tool is named after its action and a model cannot
-   route two functions that share one name (LiteLLM tolerates it — probed, HTTP 200 —
-   the OpenAI spec does not). The derived-name scheme (`…__hourly`) buys a second tool
-   for something the first tool already offers: leave that field open and the enum
-   carries both choices, with the procedure saying which to ask for. A pin means
+   same action to different values — `type=hourly` and `type=twice_daily`, say — under
+   one name could not exist, because a model cannot route two functions that share one
+   name (LiteLLM tolerates it — probed, HTTP 200 — the OpenAI spec does not). Under
+   distinct names they are now allowed (the 2026-12-28 ruling narrows the refusal to
+   the name), but the answer is still to leave the differing field open: one tool, the
+   enum carries both choices, the procedure says which to ask for. A pin means
    *decided*; something the model is meant to choose is not a pin. Where two variants
    genuinely differ in what they do, they are two scripts.
-2. **Skills reference, not re-grant.** A procedure says "call
-   `weather__get_forecasts`"; one row owns the grant. The index lists the names, so
-   the assistant knows what exists before it reads anything.
+2. **Skills name only what they may call.** A procedure names the tools its own
+   skill declares, or tools Home Assistant offers globally; naming another skill's
+   tool is an authoring error — read that skill, or redeclare the tool identically.
+   The index lists each skill's names under that skill, so the assistant knows what
+   exists before it reads anything.
 3. **Existence, at save and at call.** The step checks the id against
    `helpers/service.async_get_all_descriptions(hass)` — the same registry
    `search_actions` reads — so a typo costs a dialog, not a silent failure three
@@ -362,9 +394,20 @@ The rules that keep it small, in the order they are enforced:
 4. **Grants are compiled per API instance**, from the current rows: an edit changes
    what the next prompt offers with no re-registration, and an action that is gone
    simply stops being offered.
-5. **Equality is the action id.** `MergedAPI` dedupes merged tools by equality, so
-   two bundles granting the same action hand the model one tool, not two namespaced
-   copies.
+5. **Equality is the tool identity.** `MergedAPI` dedupes merged tools by equality,
+   so a tool redeclared across bundles hands the model one copy, not two namespaced
+   duplicates; the same action pinned differently stays two tools with two names.
+
+**When a tool enters.** With the bundle. An instance offers the reader and every
+tool the bundle's skills declare, deduplicated at load by name plus declaration,
+so two skills redeclaring one tool hand the model a single copy while each row
+keeps its own. A read-gated variant shipped in 0.7.0 — tools joining the session
+at the read through core's `current_chat_log` contextvar — and the live test on
+VM106 settled it: the agent integration builds its request shape once per turn,
+so a tool appended mid-turn never reaches the wire in that turn, and a model
+shown the name only in a tool result does not call it. Eager loading is the
+honest contract: what the index lists is on the wire from the first request, and
+a skill stays self-contained because its declaration lives in its own row.
 
 Calling it follows core's own `CallActionTool`: the fields go as the action's data,
 the target goes as `target` — so an area or a device becomes its entities the way a
@@ -440,11 +483,23 @@ changes — `model.parse_bundle` is already the only reader.
   grant under the skill that grants it (kebab-case skill ids, core's
   `{domain}__{name}` for callables), a description assembled where the registry is
   silent, the target passed through for core to resolve, responses asked for only
-  where the action can answer, per-bundle uniqueness with the owner named, the
-  action's own name as the tool name, equality so two bundles granting one action
+  where the action can answer, per-bundle name uniqueness with the owner named —
+  an identical redeclaration accepted as sharing (0.7.0), the
+  action's own name as the tool name, equality so two bundles redeclaring one tool
   offer it once, and existence checked at save and at call. Aiming at the exact gap
   observed on VM106 — a voice assistant with no path to `weather.get_forecasts`.
-  Not yet exercised in a live turn.
+  Not yet exercised in a live turn at the time of writing; since proven —
+  the live run recorded in Status below called a granted action end to end.
+- **B8 — tools coupled to the skill.** Reverted to eager loading (0.8.0, Tony's
+  decision 2026-12-28 after the VM106 trace): the identity ruling stands —
+  identity is name plus declaration (`declaration_key`), identical redeclaration
+  is sharing collapsed at load, a differing declaration is refused at save naming
+  the owner — but the tools load with the bundle instead of entering at the
+  read. The read-gate's same-turn call required the agent integration to rebuild
+  its tool list mid-turn; our fork snapshots it once per turn, so the join was
+  invisible on the wire. Rejected as over-engineering: an author reading
+  `read_skill` should not be a precondition for a call that the index already
+  announced.
 - **B7 — agents authoring skills, and a review surface.** Deferred until the next
   live run shows what agents actually want to write.
 
@@ -457,7 +512,7 @@ correct it.
 
 ## Verification
 
-- `tests/` run against core 2026.12 in the ha-assist-memory venv — 201 tests: model
+- `tests/` run against core 2026.12 in the ha-assist-memory venv — 200 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
 (bodies absent, and the capability note only when a skill declares one), reference
 resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
@@ -472,7 +527,10 @@ accepting markdown-with-Jinja and rejecting Jinja that cannot parse, the
 grants keeping the id picked and whatever the author filled in — a filled field
 is absent from the model's schema and the call uses the author's value,
 the form refusing a value that is not an action id, an action the registry does not
-know, a grant another row owns — with that row named — and more than the cap,
+know, a name claimed as a different tool than its owner declares — naming that
+owner — and more than the cap, while the identical redeclaration is accepted as
+sharing, tools loaded with the bundle: an instance offers the reader and every
+declared tool, two skills redeclaring one tool offer it once,
 granted tools built against a real service registry and called through it
 (the action's own fields and selectors offered, the target passed as a target and
 reaching the handler that way, a response asked for only when `supports_response`
@@ -547,8 +605,8 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-201 tests pass locally; the flow is driven directly, including the single-screen
-form, the collapsed box, and the reference block under the procedure field, and
+200 tests pass locally; the flow is driven directly, including the single-screen
+form and the collapsed box, and
 the strings guards assert the keys the frontend reads (including `sections.*`)
 and that no value carries a literal brace.
 
@@ -566,10 +624,14 @@ the target, not the horizon. Trimming to N hours is a script, which is the path 
 design already points at for derived or multi-step capability.
 
 Unverified, in order of importance:
-- the merged form as rendered: the names block and the collapsed box have not
-  been seen in a browser (the helper text itself is proven to render — an
-  `MALFORMED_ARGUMENT` from an earlier release was visible on screen, which is
-  how the key bug was found);
+- the page shim — the "Add skill set" label, the inserted Move item, and the
+  overlay — and the `move_skill` service have not been exercised in a browser
+  at all; their backend pair (add and remove) is core's, and the menu's
+  ignore-unknown behavior is read from source, not proven live;
+- the box opened by a row's grants, and the hidden "Response variable" row —
+  both ride proven mechanisms (the `expanded` serialization is asserted, the
+  planted-style rail is proven live) but neither has been seen in a browser
+  yet;
 - `read_only` for a grant-only tool, which has no author to ask;
 - two bundles pinning one action to different targets: core merges tools by equality,
   so one pin would survive. Not exercised.
@@ -579,5 +641,7 @@ by the merged dialog: nothing in a row says which dialog wrote it, and the edit
 opens on the whole row from what is stored.
 
 Publishing: GitHub, decided 2026-12-22 (`tonymorello/ha-assist-skills`, public)
-with `hacs.json` and the house badge pattern; release 0.6.0. Nothing is pushed
-yet — the push is Tony's go.
+with `hacs.json` and the house badge pattern; release tag `v0.6.0`, branches
+`main` (default) + `dev`. `dev` carries 0.7.0 and 0.8.0 and is pushed to
+`github/dev`; the 0.8.0 tag and the merge to `main` remain Tony's call — a
+push to `main` is an update request to everyone who installed it.

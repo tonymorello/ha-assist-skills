@@ -416,9 +416,35 @@ def instance_of(entry, prepare=None):
     return with_hass(run)
 
 
-def test_a_granted_action_is_offered_beside_the_reader():
+def test_a_granted_tool_is_offered_with_the_bundle():
+    """Tools load with the bundle: an instance carries the reader and every
+    declared tool, without anything having to be read first."""
     instance = instance_of(entry_with(GRANTING), register_forecasts)
     assert [t.name for t in instance.tools] == ["skills_read", "weather__get_forecasts"]
+
+
+def test_the_read_returns_the_procedure_and_claims_nothing_more():
+    """The reader is a reader: the rendered body, and no tool bookkeeping
+    around it — the tools were offered with the bundle."""
+
+    async def run(hass):
+        register_forecasts(hass)
+        entry = entry_with(GRANTING)
+        instance = await EntryAPI(
+            hass, entry, api_id_for(entry)
+        ).async_get_api_instance(context())
+        result = await instance.tools[0].async_call(
+            hass,
+            llm.ToolInput(tool_name="skills_read", tool_args={"skill": "weather-today"}),
+            context(),
+        )
+        return instance.tools, result
+
+    tools, result = with_hass(run)
+    assert [t.name for t in tools] == ["skills_read", "weather__get_forecasts"]
+    assert result.error is False
+    assert result.data["body"].startswith("Call weather.get_forecasts")
+    assert "tools" not in result.data
 
 
 def test_the_granted_tool_is_the_actions_own_description_and_fields():
@@ -435,32 +461,56 @@ def test_the_granted_tool_is_the_actions_own_description_and_fields():
     assert spec["required"] == ["type"]
 
 
-def test_an_edited_grant_reaches_the_next_prompt():
-    """Tools are built per instance, from the current rows: changing what a skill
-    grants needs no reload, and the next turn is offered the new action."""
+def test_an_edited_grant_reaches_the_next_instance():
+    """Tools are built per instance, from the current rows: changing what a
+    skill grants needs no reload — the next instance offers the new action."""
     entry = entry_with(GRANTING)
 
-    def prepare(hass):
+    async def run(hass):
         register_forecasts(hass)
         hass.services.async_register("light", "turn_on", lambda call: None)
+        before = await EntryAPI(
+            hass, entry, api_id_for(entry)
+        ).async_get_api_instance(context())
+        assert [t.name for t in before.tools] == ["skills_read", "weather__get_forecasts"]
         entry.subentries["k1"] = replace_row(
             entry.subentries["k1"], actions=["light.turn_on"]
         )
+        rebuilt = await EntryAPI(
+            hass, entry, api_id_for(entry)
+        ).async_get_api_instance(context())
+        return [t.name for t in rebuilt.tools]
 
-    instance = instance_of(entry, prepare)
-    assert [t.name for t in instance.tools] == ["skills_read", "light__turn_on"]
+    assert with_hass(run) == ["skills_read", "light__turn_on"]
 
 
 def test_a_granted_action_that_is_gone_is_simply_not_offered():
-    """A bundle whose action no longer exists hands the assistant nothing extra
+    """A bundle whose action does not exist hands the assistant nothing extra
     rather than a tool that only fails."""
     instance = instance_of(entry_with(GRANTING))
     assert [t.name for t in instance.tools] == ["skills_read"]
 
 
 def test_a_skill_with_no_grants_offers_nothing_extra():
-    instance = instance_of(entry_with(make_skill("k1", "Weather today")), register_forecasts)
+    instance = instance_of(
+        entry_with(make_skill("k1", "Weather today")), register_forecasts
+    )
     assert [t.name for t in instance.tools] == ["skills_read"]
+
+
+def test_two_skills_redeclaring_one_tool_offer_it_once():
+    """`all_grants` dedupes by name and declaration: the model is handed the
+    tool once, while both rows keep their own copy in storage — deleting
+    either skill leaves the other standing."""
+    twin = make_skill(
+        "k2",
+        "Weather tomorrow",
+        description="Use when asked about tomorrow.",
+        body="Call weather.get_forecasts.",
+        actions=["weather.get_forecasts"],
+    )
+    instance = instance_of(entry_with(GRANTING, twin), register_forecasts)
+    assert [t.name for t in instance.tools].count("weather__get_forecasts") == 1
 
 
 def merged_api(api_ids: list[tuple[str, str, list]], prepare=None):

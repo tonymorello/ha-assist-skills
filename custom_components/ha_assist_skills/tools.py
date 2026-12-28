@@ -30,8 +30,9 @@ script: Home Assistant exposes exposed scripts as tools on the Assist API by its
 (`components/script/llm.py`), with its own code editor, `fields:` for parameters,
 and `return:` for the answer.
 
-Equality is the action id, so two bundles granting the same action collapse into
-one tool instead of two namespaced copies (`helpers/llm.py:570`).
+Equality is the offered name plus the declaration (`model.declaration_key`),
+so two skills redeclaring one tool collapse into a single copy while the same
+action pinned differently stays two tools with two names (`helpers/llm.py`).
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ from homeassistant.helpers.llm import ActionTool, LLMContext, ToolInput, ToolRes
 from homeassistant.const import CONF_EXCLUDE, TargetKey
 
 from .const import DOMAIN
-from .model import Grant, offered_name, offered_title
+from .model import Grant, declaration_key, offered_name, offered_title
 
 # The keys a target selector accepts in an entity filter. `supported_features` is
 # deliberately absent — see the module docstring.
@@ -329,11 +330,18 @@ class ActionGrantTool(ActionTool):
 
     @override
     def __eq__(self, other: Any) -> bool:
-        return isinstance(other, ActionGrantTool) and other._action_id == self._action_id
+        # Identity is the name plus the declaration: two rows redeclaring one
+        # tool collapse into a single copy (core's merge dedupes by equality),
+        # and the same action pinned with different parameters stays two.
+        return (
+            isinstance(other, ActionGrantTool)
+            and other.name == self.name
+            and declaration_key(other._grant) == declaration_key(self._grant)
+        )
 
     @override
     def __hash__(self) -> int:
-        return hash(self._action_id)
+        return hash((self.name, declaration_key(self._grant)))
 
 
 def grant_tools(hass: HomeAssistant, grants: Any) -> list[ActionGrantTool]:
@@ -343,14 +351,18 @@ def grant_tools(hass: HomeAssistant, grants: Any) -> list[ActionGrantTool]:
     offered on its next prompt with no re-registration. An action that is gone —
     an integration unloaded, a typo left in an old row — is skipped here, and
     `async_call` says so plainly if the model still reaches for it.
+
+    Deduplicated by tool identity (name plus declaration): skills may share a
+    tool by redeclaring it, and one copy serves them all.
     """
     tools: list[ActionGrantTool] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for grant in grants or []:
-        action_id = grant.action
-        if action_id in seen:
+        key = (offered_name(grant), declaration_key(grant))
+        if key in seen:
             continue
-        seen.add(action_id)
+        seen.add(key)
+        action_id = grant.action
         domain, _, name = action_id.partition(".")
         described = service.async_get_cached_service_description(hass, domain, name)
         if described is None and not hass.services.has_service(domain, name):

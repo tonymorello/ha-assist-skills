@@ -37,6 +37,32 @@
  *    lowercase` rules in the dialog's shadow roots — parent-side, because
  *    the property inherits across shadow boundaries and needs no cooperation
  *    from the rows. Display-only; automations keep core's look.
+ *  - Display: a target-taking action with no target shows a red
+ *    "No Target Set" chip. In an automation that means the action will call
+ *    nothing; in a skill grant an open target is the design — the assistant
+ *    chooses it at call time — so the chip is a false alarm. Inside our own
+ *    dialogs only, the script hides the chip's error state. The chip is a
+ *    `.target` element carrying `.error` inside `ha-automation-row-targets`'s
+ *    shadow (`ha-automation-row-targets.ts::_renderTargetBadge`, 2026.12);
+ *    `display` does not inherit across shadow boundaries, so the rule is a
+ *    bare selector riding the style element planted into every shadow root of
+ *    our dialog — scoping comes from the schema gate, not the selector. The
+ *    style element is PREPENDED into the root, not appended (Tony,
+ *    `1d0a0c8`, verified live on vm106). Reason (Tony's): the component's own
+ *    CSS sits in the shadow root BEFORE the dynamic elements, so the browser
+ *    renders a freshly added chip from a style already complete; a sheet
+ *    appended after that point wins on the next pass, forcing a full
+ *    re-render of an element that had already been painted — the visible
+ *    flash. Prepending puts our rules where the first pass finds them.
+ *    Every planted root is also watched for added elements, so a row that
+ *    re-renders later (removing a target re-creates the target row's shadow)
+ *    is decorated before its first paint, not on the next poll tick.
+ *  - Display: the action editor's trailing "Response variable" row is hidden.
+ *    A grant stores no response variable (`Grant.as_config` drops it) and
+ *    `ActionSelectorConfig` has no knob to hide the row, so the only lever
+ *    is our planted style: a sibling rule for the `ha-settings-row` that
+ *    follows `ha-service-control` inside the service element's shadow. It
+ *    cannot match anywhere else — a host is never inside its own shadow.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -94,6 +120,29 @@
     // ha-form-expandable (html`<p>${description}</p>`), so paragraph breaks
     // written as \n\n in strings.json collapse without this.
     "p { white-space: pre-wrap; }",
+    // An open target is intentional here, so the chip's "no target" error
+    // state is not one. The chip is a .target.error element inside
+    // ha-automation-row-targets' shadow, and a descendant combinator CANNOT
+    // cross a shadow boundary — `ha-automation-row-targets .target.error`
+    // matched nothing (verified live, vm106; unlike text-transform, display
+    // does not inherit). The bare selector is correct precisely because the
+    // style is planted into every shadow root of OUR dialog: scoping comes
+    // from the schema gate, not the selector. .target.error is only ever set
+    // for an empty required target; missing targets use .warning, which stays.
+    ".target.error { display: none; }",
+    // The action editor's trailing "Response variable" row: rendered as a
+    // sibling <ha-settings-row> right after <ha-service-control> inside
+    // ha-automation-action-service's shadow (frontend
+    // src/panels/config/automation/action/types/ha-automation-action-service.ts,
+    // dev). It is inert for a grant — `Grant.as_config` drops
+    // response_variable — and ActionSelectorConfig offers no knob to hide
+    // it, so the rule is ours. The sibling combinator holds within one
+    // shadow root, and no shadow root but the service element's can contain
+    // a <ha-service-control> element (a host is never inside its own
+    // shadow), so this matches exactly the row that trails the service
+    // picker — target and data controls inside ha-service-control's own
+    // shadow are untouched.
+    "ha-service-control + ha-settings-row { display: none; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {
@@ -124,20 +173,55 @@
     const style = document.createElement("style");
     style.setAttribute("data-gsn-style", "");
     style.textContent = GSN_STYLE;
-    root.appendChild(style);
+    root.prepend(style);
+  };
+
+  // Only shadow roots carry our rules: a style element or a light-DOM host
+  // needs none, and planting into them made our OWN plant a fresh mutation
+  // inside a watched root — style into style, callback after callback, an
+  // infinite cascade that froze the UI (observed live, vm106, 2026-12-28).
+  const plantStyle = (r) => {
+    if (!(r instanceof ShadowRoot) || r.querySelector("[data-gsn-style]")) {
+      return false;
+    }
+    const style = document.createElement("style");
+    style.setAttribute("data-gsn-style", "");
+    style.textContent = GSN_STYLE;
+    r.prepend(style);
+    return true;
+  };
+
+  // Rows re-render after the dialog was decorated: removing a target
+  // re-creates the target row's shadow root, so a planted style alone does
+  // not reach the new chip. Mutation callbacks are microtasks that run before
+  // the next paint, so watching every planted root for added elements lands
+  // the rules in a freshly created shadow root before its chip is ever
+  // visible. The poll stays as the backstop for roots that existed before we
+  // ever looked.
+  const observedRoots = new WeakSet();
+  const watchRoot = (r) => {
+    if (!(r instanceof ShadowRoot) || observedRoots.has(r)) {
+      return;
+    }
+    observedRoots.add(r);
+    new MutationObserver((records) => {
+      for (const rec of records) {
+        for (const node of rec.addedNodes) {
+          if (node.nodeType === 1) {
+            plantInShadows(node);
+          }
+        }
+      }
+    }).observe(r, { childList: true, subtree: true });
   };
 
   const plantInShadows = (host) => {
     let planted = 0;
     forEachShadow(host.shadowRoot ?? host, (r) => {
-      if (r.querySelector("[data-gsn-style]")) {
-        return;
+      if (plantStyle(r)) {
+        planted++;
       }
-      const style = document.createElement("style");
-      style.setAttribute("data-gsn-style", "");
-      style.textContent = GSN_STYLE;
-      r.appendChild(style);
-      planted++;
+      watchRoot(r);
     });
     return planted;
   };

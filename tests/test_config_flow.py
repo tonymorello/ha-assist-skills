@@ -73,16 +73,6 @@ def test_the_bundle_form_asks_for_one_name():
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_mirror_section_serializes_as_a_closed_box():
-    """The dialog receives the mirror as an expandable carrying no fields:
-    a heading and its description are all it has to render."""
-    fields = as_the_frontend_sees(_skill_schema(["get_weather_now"]))
-    mirror = next(f for f in fields if f["name"] == "available")
-    assert mirror["type"] == "expandable"
-    assert mirror["expanded"] is False
-    assert mirror["schema"] == []
-
-
 def test_the_skill_form_has_its_three_fields_and_a_collapsed_box():
     """One screen: what the skill says, and the grants behind an expandable box.
 
@@ -115,6 +105,16 @@ def test_the_skill_form_has_its_three_fields_and_a_collapsed_box():
     assert "default" not in box
     assert [f["name"] for f in box["schema"]] == ["actions"]
     assert box["schema"][0]["selector"]["action"] == {}
+
+
+def test_the_box_can_be_sent_open():
+    """The collapsed default is for a form carrying nothing. A form carrying
+    picks — a row's grants, a refused submit's — asks for the open flag:
+    the box holds the work in progress, and closing it hides the work."""
+    box = as_the_frontend_sees(_skill_schema(open_box=True))[3]
+    assert box["type"] == "expandable"
+    assert box["expanded"] is True
+    assert "default" not in box
 
 
 def test_the_body_field_accepts_markdown_that_happens_to_contain_jinja():

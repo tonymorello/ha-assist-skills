@@ -347,52 +347,6 @@ def field_keys(result) -> list:
     return [getattr(key, "schema", key) for key in result["data_schema"].schema]
 
 
-def test_the_mirror_box_lists_every_tool_the_agent_has(registry):
-    """The read-only box sits between the procedure and the picker and lists
-    every offered name across the entry's rows — including this skill's own,
-    spelled as the author must write it in the procedure."""
-    entry = FakeEntry(
-        {
-            "k1": make_skill(
-                "k1",
-                "Weather Today",
-                actions=[{"action": "weather.get_forecasts", "alias": "get_weather_now"}],
-            ),
-            "k2": make_skill("k2", "Lights", actions=[{"action": "light.turn_on"}]),
-        }
-    )
-    result = asyncio.run(
-        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
-    )
-    assert field_keys(result) == [
-        "name",
-        "description",
-        "body",
-        "available",
-        "capabilities",
-    ]
-    assert result["description_placeholders"]["tools"] == "- get_weather_now\n- light__turn_on"
-
-
-def test_the_mirror_box_stays_out_when_nothing_is_active(registry):
-    """With no grants anywhere there is nothing to mirror: an empty box would
-    promise a list and show none."""
-    result = asyncio.run(skill_flow(FakeEntry({})).async_step_user(None))
-    assert "available" not in field_keys(result)
-    assert "tools" not in result.get("description_placeholders", {})
-
-
-def test_a_disabled_bundle_offers_no_tools(registry):
-    """The mirror lists what the assistant can call — a bundle that is disabled
-    offers nothing, so it contributes nothing."""
-    entry = FakeEntry(
-        {"k1": make_skill("k1", "Lights", actions=[{"action": "light.turn_on"}])}
-    )
-    entry.disabled_by = "user"
-    result = asyncio.run(skill_flow(entry).async_step_user(None))
-    assert "available" not in field_keys(result)
-
-
 def test_the_box_is_closed(registry):
     """The collapsed flag is what renders it as an expandable box; open by
     default it would be the first screen again."""
@@ -401,6 +355,49 @@ def test_the_box_is_closed(registry):
         val for val in result["data_schema"].schema.values() if isinstance(val, section)
     )
     assert box.options["collapsed"] is True
+
+
+def box_of(result) -> section:
+    return next(
+        val for val in result["data_schema"].schema.values() if isinstance(val, section)
+    )
+
+
+def test_an_edit_of_a_row_with_tools_opens_the_box(registry):
+    """A row that declares tools opens on them. The edit is about those rows;
+    a closed box would hide the work the author opened the dialog for."""
+    entry = FakeEntry(
+        {"k1": make_skill("k1", "Weather Today", body="old", actions=["weather.get_forecasts"])}
+    )
+    shown = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+    assert box_of(shown).options["collapsed"] is False
+
+
+def test_an_edit_of_a_row_without_tools_keeps_the_box_closed(registry):
+    """Empty stays empty: writing the procedure is the whole edit."""
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
+    shown = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+    assert box_of(shown).options["collapsed"] is True
+
+
+def test_a_refused_grant_reopens_the_box_over_the_picks(registry):
+    """A refused pick is the author mid-work in that box: the re-shown form
+    carries their picks and must show them, not a closed heading."""
+    result = add_skill(FakeEntry({}), grants=[{"action": "light.turn_on", "alias": "no spaces!"}])
+    assert result["errors"] == {"base": "tool_name_invalid"}
+    assert box_of(result).options["collapsed"] is False
+
+
+def test_a_refused_skill_keeps_the_box_open_over_valid_grants(registry):
+    """The grants passed their checks and are carried on the flow; a refusal
+    about the procedure must not close the box over them."""
+    result = add_skill(FakeEntry({}), skill={**GOOD, CONF_BODY: "   "}, grants=PICKED)
+    assert result["errors"] == {"base": "body_required"}
+    assert box_of(result).options["collapsed"] is False
 
 
 def test_the_form_carries_no_tool_name_list(registry):
@@ -492,15 +489,37 @@ def test_a_skill_grants_at_most_the_stated_number(registry):
     assert "8" in result["description_placeholders"]["reasons"]
 
 
-def test_a_second_skill_cannot_grant_what_the_first_one_has(registry):
-    """The message names the skill that owns the action: the author is pointed at
-    the capability that exists instead of being told it is busy."""
+def test_a_second_skill_redeclaring_a_tool_is_allowed(registry):
+    """Same action, same parameters: sharing, not a collision. The row keeps its
+    own copy — the capability must survive the deletion of either skill — and
+    the assistant is offered the tool once all the same."""
     entry = FakeEntry(
         {"k1": make_skill("k1", "Morning Round", actions=["weather.get_forecasts"])}
     )
     result = add_skill(entry, grants=["weather.get_forecasts"])
 
-    assert result["errors"] == {"base": "action_taken"}
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_ACTIONS] == [
+        {"action": "weather.get_forecasts", "alias": "weather__get_forecasts"}
+    ]
+
+
+def test_a_second_skill_claiming_a_name_with_a_different_tool_is_refused(registry):
+    """The same name with different fixed parameters is two tools under one
+    name; the message names who owns the name, so the author can either rename
+    or match the existing declaration."""
+    entry = FakeEntry(
+        {
+            "k1": make_skill(
+                "k1",
+                "Morning Round",
+                actions=[{"action": "weather.get_forecasts", "data": {"type": "hourly"}}],
+            )
+        }
+    )
+    result = add_skill(entry, grants=["weather.get_forecasts"])
+
+    assert result["errors"] == {"base": "tool_name_taken"}
     assert result["description_placeholders"]["granted_by"] == "Morning Round"
 
 

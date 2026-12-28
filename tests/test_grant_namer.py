@@ -7,6 +7,7 @@ silent drift between them would show rows named one way and tools offered
 another.
 """
 
+import re
 from pathlib import Path
 
 from custom_components.ha_assist_skills import DOMAIN, model
@@ -91,7 +92,58 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # Section descriptions are plain text (lit interpolation, not markdown),
     # so the \n\n paragraph breaks need white-space: pre-wrap to render.
     assert "p { white-space: pre-wrap; }" in source
+    # The "No Target Set" chip is core's error state for an action that takes
+    # a target but has none (ha-automation-row-targets.ts::_renderTargetBadge
+    # renders a .target element with .error when the target is empty and
+    # required). A skill grant with an open target is the design, so the chip
+    # is a false alarm here. The rule MUST be a bare selector: descendant
+    # combinators do not cross shadow boundaries, so a host-anchored
+    # selector matched nothing (verified live on vm106, 2026-12-28) — unlike
+    # the text-transform rules, `display` does not inherit and has to apply
+    # to the element inside its own shadow. Scoping is the schema gate on the
+    # dialog, not the selector. Checked against the quoted rule strings the
+    # style joins into — the comments may quote the dead selector, the
+    # emitted rules must not.
+    style_block = source.split("const GSN_STYLE = [")[1].split("].join")[0]
+    rules = re.findall(r'"([^"]+)"', style_block)
+    assert ".target.error { display: none; }" in rules
+    assert not any("ha-automation-row-targets" in r for r in rules)
+    # The trailing "Response variable" row is script plumbing this integration
+    # never reads (Grant.as_config drops it) and ActionSelectorConfig has no
+    # knob to hide it. It is the sibling <ha-settings-row> after
+    # <ha-service-control> in ha-automation-action-service's shadow — the
+    # sibling rule can only match there, because a host is never inside its
+    # own shadow, so the service control's own rows stay untouched.
+    assert "ha-service-control + ha-settings-row { display: none; }" in rules
     assert "MutationObserver" in source
+    # Planting alone is not enough when a row re-renders later: removing a
+    # target re-creates the target row's shadow root, which painted the chip
+    # unstyled until the next poll tick (flash, observed live vm106
+    # 2026-12-28). Every planted root must also be watched for added
+    # elements; Mutation callbacks are microtasks and run before the paint,
+    # so the rules land in a fresh shadow root before its chip is visible.
+    # The poll stays as the backstop, not the mechanism. And the watcher must
+    # terminate: our own plant is a mutation inside the watched root, so if
+    # plantStyle accepted the added <style> node as a root it would nest a
+    # style inside a style, each triggering another callback — observed live
+    # as a frozen frontend (vm106, 2026-12-28). Only ShadowRoots are planted
+    # into and watched, so the follow-up record the plant itself produces is
+    # a no-op.
+    assert "observedRoots = new WeakSet()" in source
+    assert ".observe(r, { childList: true, subtree: true })" in source
+    assert "rec.addedNodes" in source
+    assert "watchRoot(r)" in source
+    assert "!(r instanceof ShadowRoot)" in source
+    # Tony's fix for the remaining flash (`1d0a0c8`, verified live on vm106):
+    # the style element must be PREPENDED into the root, never appended.
+    # Reason (Tony's): the component's own CSS precedes the dynamic elements,
+    # so an added chip renders from a style already complete; an appended
+    # sheet wins only on the next pass, re-rendering an already-painted
+    # element — the flash. The style is ready on the first pass only if it
+    # precedes the elements. Do not "tidy" prepend back to appendChild.
+    assert "root.prepend(style)" in source
+    assert "r.prepend(style)" in source
+    assert "appendChild(style)" not in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:
     # path body/home-assistant/dialog-data-entry-flow; opening a dialog

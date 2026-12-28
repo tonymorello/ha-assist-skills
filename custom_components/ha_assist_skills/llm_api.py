@@ -18,6 +18,13 @@ Home Assistant already exposes — a script, an entity, `homeassistant__search_a
 declare a tool, and that is the one thing here that runs something: the action
 the author wrote, with the fields the author wrote, and nothing else. The agent
 still decides when to call it.
+
+A skill's tools load with the bundle: an instance offers `skills_read` and every
+tool the bundle's skills declare, deduplicated at load. Identity is the offered
+name plus the declaration, so two skills redeclaring one tool — the same action,
+the same parameters — offer it once and the capability survives deleting either
+row. A declaration stays self-contained in its skill: the bundle asks nothing
+of an assistant between a read and a call.
 """
 
 from __future__ import annotations
@@ -131,10 +138,12 @@ class EntryAPI(llm.API):
         # learns the bundle exists and that a human has to fill it, rather than
         # guessing.
         tools = [] if not bundle.skills else [ReadSkillTool(self._bundle)]
-        # The actions the bundle grants become tools here, per instance, read from
-        # the live registry: an edited skill changes what the assistant is offered
-        # on its next prompt with no re-registration, and an action that stops
-        # existing simply stops being offered.
+        # The tools the bundle's skills declare become tools here, per instance,
+        # read from the live registry: an edited skill changes what the assistant
+        # is offered on its next prompt with no re-registration, and an action
+        # that stops existing simply stops being offered. `all_grants` dedupes by
+        # name and declaration, so two skills redeclaring one tool offer it once
+        # and each row keeps standing on its own.
         tools.extend(grant_tools(self.hass, all_grants(bundle)))
         return llm.APIInstance(
             api=self,

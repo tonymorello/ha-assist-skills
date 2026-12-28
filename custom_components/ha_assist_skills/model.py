@@ -23,6 +23,7 @@ and skipped; the rest of the bundle still loads.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -219,25 +220,37 @@ def grants_of_row(raw: Any) -> list[Grant]:
     return grants
 
 
-def action_ids_of_row(raw: Any) -> list[str]:
-    """The action ids a stored row grants. See grants_of_row."""
-    return [grant.action for grant in grants_of_row(raw)]
+def declaration_key(grant: Grant) -> str:
+    """What a grant *is*, apart from its name: the action and its parameters.
+
+    A tool's identity is its offered name plus this key. Two grants sharing
+    both are one tool written twice — which modular skills are allowed to do,
+    so a capability survives the deletion of either row. Two grants sharing
+    only the name are two different tools claiming it, and a procedure could
+    not say which it means; that is the collision the flow refuses. Values
+    are compared after JSON canonicalisation, so key order cannot make the
+    same declaration look different.
+    """
+    return json.dumps([grant.action, grant.data, grant.target], sort_keys=True)
 
 
 def validate_grants(
-    raw: Any, owners: Mapping[str, str] | None = None
+    raw: Any, owners: Mapping[str, tuple[str, str]] | None = None
 ) -> tuple[list[Grant], dict[str, str]]:
     """The grants a skill asked for, and any that were refused.
 
-    Only the shape is decided here: an id must read ``domain.action``, a skill
-    must stay within the limit, and an action another skill already grants is
-    refused by name — the assistant would be offered the same tool twice and the
-    second grant says nothing new. Whether the action exists at all is decided by
-    the config flow, which has the action registry.
+    Only the shape and the name's identity are decided here: an id must read
+    ``domain.action``, a skill must stay within the limit, and a name may mean
+    one tool only. An identical redeclaration of a tool another skill offers
+    is accepted — modular skills sharing a capability is the point, and the
+    copies collapse at offering — while a name claimed with a different action
+    or parameters is refused: two tools under one name leave a procedure
+    unable to say which it means. Whether the action exists at all is decided
+    by the config flow, which has the action registry.
 
-    The values that come with an id are kept as they arrived, because filling one
-    in is the author deciding it. An action block with no fields is a grant of the
-    action alone.
+    The values that come with an id are kept as they arrived, because filling
+    one in is the author deciding it. An action block with no fields is a
+    grant of the action alone.
     """
     if raw is None:
         return [], {}
@@ -246,7 +259,8 @@ def validate_grants(
 
     grants: list[Grant] = []
     refused: dict[str, str] = {}
-    already = dict(owners or {})
+    # offered name -> (declaration, owner skill); an empty owner is this row.
+    claimed = dict(owners or {})
     for item in raw:
         if isinstance(item, Mapping):
             named = str(item.get("action") or "")
@@ -259,25 +273,38 @@ def validate_grants(
         config = item if isinstance(item, Mapping) else {}
         if not is_action(named):
             refused[named or f"{item!r}"] = "not a 'domain.action' id"
-        elif any(grant.action == named for grant in grants):
-            continue  # the same action picked twice grants one tool
-        elif named in already:
-            refused[named] = f"already granted by '{already[named]}'"
-        elif len(grants) >= MAX_ACTIONS_PER_SKILL:
+            continue
+        grant = Grant(
+            action=named,
+            data=_values(config, "data"),
+            target=_values(config, "target"),
+            alias=_text(config, "alias"),
+            note=_text(config, "note"),
+        )
+        name = offered_name(grant)
+        decl = declaration_key(grant)
+        owner = claimed.get(name)
+        if owner is not None:
+            known_decl, owner_skill = owner
+            if known_decl != decl:
+                refused[named] = (
+                    f"already offered by '{owner_skill or 'this row'}' as a "
+                    f"different tool under the name '{name}'"
+                )
+                continue
+            if not owner_skill:
+                # This row wrote this exact tool already; one copy per row is
+                # enough. A redeclaration of another skill's tool is kept in
+                # this row as written: the shared capability must survive the
+                # deletion of either skill, and copies collapse at offering.
+                continue
+        if len(grants) >= MAX_ACTIONS_PER_SKILL:
             refused[named] = f"a skill grants at most {MAX_ACTIONS_PER_SKILL} actions"
         elif len(_text(config, "note")) > MAX_TOOL_NOTE:
             refused[named] = f"its note is over {MAX_TOOL_NOTE} characters"
         else:
-            grants.append(
-                Grant(
-                    action=named,
-                    data=_values(config, "data"),
-                    target=_values(config, "target"),
-                    alias=_text(config, "alias"),
-                    note=_text(config, "note"),
-                )
-            )
-            already[named] = ""  # claimed by this skill
+            grants.append(grant)
+            claimed[name] = (decl, "")
     return grants, refused
 
 
@@ -290,8 +317,8 @@ def validate_skill(
 
     `taken` is the set of slugs already used in this entry: two skills with the
     same slug would leave the assistant unable to choose between them.
-    `owners` is which skill grants each action, shared across the whole bundle
-    rather than per skill.
+    `owners` is which tool each offered name means across the whole bundle —
+    its declaration and the skill that wrote it, shared rather than per skill.
     """
     if not isinstance(raw, Mapping):
         return None, ["the skill is not a mapping"]
@@ -396,17 +423,21 @@ def skill_ids(subentries: Any) -> list[str]:
     ]
 
 
-def action_owners(records: list[dict[str, Any]]) -> dict[str, str]:
-    """Which skill grants each action in a bundle, including broken rows.
+def tool_owners(records: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    """Which tool each offered name means, and the skill that wrote it.
 
-    An action is occupied once it is written, so the form can say "already granted
-    by 'Weather'" instead of only "already taken". Where two rows claim the same
-    action, the first one owns it — the second is the one being refused.
+    A name belongs to exactly one tool. An identical redeclaration is legal —
+    the second skill shares the capability rather than claiming a new name —
+    so the owner record carries the declaration too: matching it is agreement,
+    differing from it is the collision the flow refuses. Where two rows claim
+    one name with different declarations, the first one owns it — the second
+    is the one being refused.
     """
-    owners: dict[str, str] = {}
+    owners: dict[str, tuple[str, str]] = {}
     for record in records:
-        for action in action_ids_of_row(record.get(CONF_ACTIONS)):
-            owners.setdefault(action, str(record.get(CONF_NAME) or "<unnamed>"))
+        skill = str(record.get(CONF_NAME) or record.get(CONF_SLUG) or "<unnamed>")
+        for grant in grants_of_row(record.get(CONF_ACTIONS)):
+            owners.setdefault(offered_name(grant), (declaration_key(grant), skill))
     return owners
 
 
@@ -483,7 +514,7 @@ def parse_bundle(title: str, records: list[dict[str, Any]]) -> tuple[SkillBundle
     skills: list[Skill] = []
     errors: list[str] = []
     taken: set[str] = set()
-    owners: dict[str, str] = {}
+    owners: dict[str, tuple[str, str]] = {}
 
     for raw in records:
         skill, skill_errors = validate_skill(raw, taken, owners)
@@ -492,7 +523,7 @@ def parse_bundle(title: str, records: list[dict[str, Any]]) -> tuple[SkillBundle
         if skill is not None:
             taken.add(skill.slug)
             for grant in skill.grants:
-                owners[grant.action] = skill.name
+                owners[offered_name(grant)] = (declaration_key(grant), skill.name)
             skills.append(skill)
 
     return SkillBundle(title=title, skills=skills), errors
@@ -516,8 +547,9 @@ _EMPTY = (
 # an action you call, and the index lists a grant under the skill that grants it so
 # a procedure and the tool list agree without anyone translating between them.
 _GRANTS_LINE = (
-    "Each skill may also grant actions you may call directly. They are listed under "
-    "the skill that grants them, and you call them by the names listed there."
+    "Each skill may also grant tools you may call directly. They are listed "
+    "under the skill that grants them, and you call them by the names listed "
+    "there. Never invent a name."
 )
 
 
@@ -571,15 +603,17 @@ def offered_title(grant: Grant) -> str:
 
 
 def all_grants(bundle: SkillBundle) -> list[Grant]:
-    """Every grant of the bundle, in skill order, each action once.
+    """Every distinct tool of the bundle, in skill order.
 
-    Unique by construction: parsing refuses an action another skill already
-    grants, so the list is safe to hand to one API instance.
+    Identity is the offered name plus the declaration: skills may redeclare
+    one another's tool — modular sharing is allowed — and the copies collapse
+    here, one serving both. Deleting either row leaves the other's copy
+    standing, which is what sharing means.
     """
-    seen: dict[str, Grant] = {}
+    seen: dict[tuple[str, str], Grant] = {}
     for skill in bundle.skills:
         for grant in skill.grants:
-            seen.setdefault(grant.action, grant)
+            seen.setdefault((offered_name(grant), declaration_key(grant)), grant)
     return list(seen.values())
 
 

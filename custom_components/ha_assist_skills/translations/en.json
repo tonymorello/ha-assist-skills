@@ -2,10 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add a bundle of skills",
-        "description": "Name this bundle: the name is what an assistant is offered as \"Skills: …\". Then use \"Add skill\" on its page to write procedures.",
+        "title": "Add a skill set",
+        "description": "Name it: the name is what an assistant is offered as \"Skills: …\". Then use \"Add skill\" on its page to write procedures.",
         "data": {
-          "bundle_name": "Bundle name"
+          "bundle_name": "Skill set name"
         },
         "data_description": {
           "bundle_name": "Up to 64 characters. Say what it covers — \"Kitchen help\", \"Weather\"."
@@ -13,8 +13,8 @@
       }
     },
     "error": {
-      "bundle_name_required": "The bundle needs a name — it is what the settings row and the assistant are shown.",
-      "bundle_name_too_long": "That name is over 64 characters. Name the bundle for what it covers; the detail belongs in the skills."
+      "bundle_name_required": "The skill set needs a name — it is what the settings row and the assistant are shown.",
+      "bundle_name_too_long": "That name is over 64 characters. Name the skill set for what it covers; the detail belongs in the skills."
     }
   },
   "config_subentries": {
@@ -39,14 +39,9 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
-            "available": {
-              "name": "Available tools",
-              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\n{tools}",
-              "data": {}
-            },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Pick the actions this skill may call. Each row becomes one tool; a field you fill is pinned, so the assistant supplies only what you leave blank.\n\nA row's menu can Rename it — the tool is offered under that name, or under its action's: weather.get_forecasts becomes weather__get_forecasts — and Add note, what the assistant reads about the tool.",
               "data": {
                 "actions": "Tools"
               }
@@ -67,14 +62,9 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
-            "available": {
-              "name": "Available tools",
-              "description": "Every tool the assistant can call right now, from every active skill across all bundles. A procedure may only name what appears here; picks made in the box below join this list after the save.\n{tools}",
-              "data": {}
-            },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.",
+              "description": "Pick the actions this skill may call. Each row becomes one tool; a field you fill is pinned, so the assistant supplies only what you leave blank.\n\nA row's menu can Rename it — the tool is offered under that name, or under its action's: weather.get_forecasts becomes weather__get_forecasts — and Add note, what the assistant reads about the tool.",
               "data": {
                 "actions": "Tools"
               }
@@ -85,18 +75,17 @@
       "error": {
         "name_required": "The skill needs a name — the assistant is shown it, and an identifier is derived from it.",
         "name_too_long": "That name is over 64 characters, too long to become an identifier. Name the skill briefly; the detail belongs in the procedure.",
-        "skill_name_taken": "Another skill in this bundle already has this name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
+        "skill_name_taken": "Another skill in this skill set already has this name, or a name whose identifier would be the same. The assistant chooses skills by identifier, so each needs its own.",
         "description_required": "The skill needs a description of when to use it. That sentence is what the assistant routes on, so without one the skill is never chosen.",
         "description_too_long": "That description is over 200 characters. It is shown to the assistant on every turn, so it stays a sentence about when to use the skill.",
         "body_required": "The procedure is empty. A skill without a procedure is only an index entry the assistant will read and find nothing in.",
         "body_too_long": "That procedure is over 20000 characters. Split it into two skills, or keep the detail out of the prompt and refer to it by name.",
         "skill_invalid": "That skill was not accepted: {reasons}",
         "action_invalid": "An action is picked, not typed: choose it from the list Home Assistant provides. {reasons}",
-        "action_taken": "{granted_by} already grants that action. Name it in this procedure instead of granting it twice — the assistant would be offered one tool either way. {reasons}",
-        "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this bundle is enabled for, so keep a skill to the few it actually needs. {reasons}",
+        "actions_too_many": "That skill grants more than 8 actions. Each one is a tool in every prompt this skill set is enabled for, so keep a skill to the few it actually needs. {reasons}",
         "action_unknown": "{reasons} Name an action Home Assistant actually has. It is checked here so a typo costs you now, not a silent failure in a conversation later.",
         "tool_name_invalid": "That tool name is not valid. A name uses only lowercase letters, digits, _ and -, up to 64 characters.",
-        "tool_name_taken": "Another tool in this bundle is already offered under that name. Rename one of the rows.",
+        "tool_name_taken": "{granted_by} already offers that name as a different tool. Rename this row so each name means one tool; declaring the same action and parameters identically is sharing, not a collision. {reasons}",
         "tool_note_too_long": "That note is too long. A note is at most 1024 characters."
       }
     }

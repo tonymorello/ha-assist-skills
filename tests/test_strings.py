@@ -105,8 +105,7 @@ def test_the_form_fields_are_all_described():
         for section_name, section_form in (form.get("sections") or {}).items():
             assert section_form["name"].strip(), f"skill/{step}.{section_name}"
             assert section_form["description"].strip(), f"skill/{step}.{section_name}"
-            # `data` must exist; an empty map is honest for a section with no
-            # fields — the read-only mirror box renders prose only.
+            # `data` must exist for every section.
             assert "data" in section_form, f"skill/{step}.{section_name}"
 
     bundle_form = strings()["config"]["step"]["user"]
@@ -194,9 +193,9 @@ def test_placeholders_are_the_ones_the_flow_supplies():
 
     raw = json.dumps(strings()["config_subentries"])
     used = set(re.findall(r"\{(\w+)\}", raw))
-    # `tools` is the mirror box's list; the old `names` reference line must
-    # not come back: an unfilled placeholder shows braces in the dialog.
-    assert used == {"slug", "reasons", "granted_by", "tools"}, f"the row strings ask for {sorted(used)}"
+    # The mirror box is gone; a placeholder nothing fills shows braces in
+    # the dialog, so the set is exactly what the flow supplies.
+    assert used == {"slug", "reasons", "granted_by"}, f"the row strings ask for {sorted(used)}"
     for name in used:
         assert f'"{name}"' in source, f"{name} is asked for but never supplied"
 
@@ -222,8 +221,11 @@ def test_the_stated_limits_are_the_limits_the_code_enforces():
 
 
 def test_no_message_mentions_the_retired_group():
-    """The set layer is gone; text that still points at it describes a UI that
-    no longer exists."""
+    """The picker layer — choosing a set while adding — is gone; text that
+    still points at it describes a UI that no longer exists. "skill set" as
+    the name of an entry is NOT a leftover: it is the visible term since
+    2026-12-28 (Tony's decision), and the strings are expected to say it."""
     raw = json.dumps(strings()).lower()
-    for word in ("skill set", "into a set", "its set", "choose a set"):
+    assert "skill set" in raw
+    for word in ("into a set", "its set", "choose a set"):
         assert word not in raw, f"strings still say '{word}'"
