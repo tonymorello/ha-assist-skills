@@ -106,21 +106,25 @@ _SKILL_FIELDS: dict[Any, Any] = {
 }
 
 
-def _skill_schema() -> vol.Schema:
+def _skill_schema(*, open_box: bool = False) -> vol.Schema:
     """The merged form: the skill's text, then the picker in a box.
 
     Nothing mirrors the bundle's tools — a skill declares its own, and the
     picker shows the row's own picks. The box itself is attached here: a
-    collapsed section carrying Home Assistant's own ActionSelector. Nothing
-    about an action is typed — the tool a grant becomes is built from the
-    action's own registry entry (see tools.py).
+    section carrying Home Assistant's own ActionSelector, collapsed by
+    default — capabilities are the author's last decision, not the first
+    thing the dialog shows. `open_box` opens it over picks the form is
+    already carrying: a row's stored grants, or a refused submit's picks.
+    That is the work in progress, and a closed box would hide it.
+    Nothing about an action is typed — the tool a grant becomes is built
+    from the action's own registry entry (see tools.py).
     """
     return vol.Schema(
         {
             **_SKILL_FIELDS,
             vol.Optional("capabilities"): section(
                 vol.Schema({vol.Optional("actions"): ActionSelector()}),
-                {"collapsed": True},
+                {"collapsed": not open_box},
             ),
         }
     )
@@ -290,10 +294,23 @@ class SkillSubentryFlow(_RefusingFlow):
             placeholders["slug"] = self._slug
         return placeholders
 
+    def _form_schema(self, carrying: dict[str, Any] | None = None) -> vol.Schema:
+        """The skill form, its picker box open when the form carries picks.
+
+        A row's stored grants and a refused submit's picks are the work the
+        author is doing inside the box, so the box opens on them. A form
+        carrying nothing — a new skill — opens closed.
+        """
+        picks = (carrying or {}).get("capabilities")
+        if isinstance(picks, dict):
+            picks = picks.get("actions")
+        return _skill_schema(open_box=bool(picks) or bool(self._granted))
+
     def _skill_form(
         self, step: str, suggested: dict[str, Any] | None
     ) -> SubentryFlowResult:
-        """The one form: the skill's text, with the picker in a collapsed box.
+        """The one form: the skill's text, with the picker box below it —
+        closed over an empty row, open over the picks it carries.
 
         The picker opens on what the row already grants, in the shape the editor
         itself writes: passing bare ids opens it on an empty list, and the
@@ -302,7 +319,7 @@ class SkillSubentryFlow(_RefusingFlow):
         return self.async_show_form(
             step_id=step,
             data_schema=self.add_suggested_values_to_schema(
-                _skill_schema(), suggested,
+                self._form_schema(suggested), suggested,
             ),
             description_placeholders=self._reference(),
         )
@@ -327,7 +344,7 @@ class SkillSubentryFlow(_RefusingFlow):
             else:
                 error = "action_invalid"
             granted_by = why.split("'")[1] if why.startswith("already offered") else ""
-            schema = _skill_schema()
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,
@@ -342,7 +359,7 @@ class SkillSubentryFlow(_RefusingFlow):
         # registry read, and an empty pick is the normal way to finish a skill.
         unknown = await self._unknown_actions([grant.action for grant in grants]) if grants else []
         if unknown:
-            schema = _skill_schema()
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,
@@ -366,7 +383,7 @@ class SkillSubentryFlow(_RefusingFlow):
                 else tool_name(grant.action)
             )
             if grant.alias and not valid_tool_name(name):
-                schema = _skill_schema()
+                schema = self._form_schema(user_input)
                 return self._refuse_with_reasons(
                     step,
                     schema,
@@ -381,7 +398,7 @@ class SkillSubentryFlow(_RefusingFlow):
                 )
             owner = owners.get(name)
             if owner is not None and owner[0] != declaration_key(grant):
-                schema = _skill_schema()
+                schema = self._form_schema(user_input)
                 return self._refuse_with_reasons(
                     step,
                     schema,
@@ -496,7 +513,7 @@ class SkillSubentryFlow(_RefusingFlow):
                 error = "body_too_long"
             else:
                 error = "skill_invalid"
-            schema = _skill_schema()
+            schema = self._form_schema(user_input)
             return self._refuse_with_reasons(
                 step,
                 schema,

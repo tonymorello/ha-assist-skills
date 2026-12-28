@@ -129,9 +129,13 @@ target, showing the action's real fields with their real controls. Nothing is ty
 about a capability — no name, no description, no parameter list, and therefore
 nothing to keep in sync when an integration changes its action.
 
-The dialog is one screen: the skill's text, with the picker in a collapsed box
-below it (`data_entry_flow.section(..., {"collapsed": True})` — Home Assistant's
-own expandable section, the same control integrations use for advanced options).
+The dialog is one screen: the skill's text, with the picker in a box below it
+(`data_entry_flow.section(..., {"collapsed": ...})` — Home Assistant's own
+expandable section, the same control integrations use for advanced options).
+The flag follows the form's content: closed over nothing — a new skill, an
+empty row — and open over picks the form is already carrying: a row's stored
+grants, or a refused submit's. The collapsed default protects the reading
+case; hiding the work in progress would not.
 A picker step before the writing step was the earlier shape, on the reasoning
 that a name cannot be known before its pick; what replaced it is the naming
 rule: a grant becomes a tool named for the domain and method in one fixed
@@ -597,10 +601,10 @@ the target, not the horizon. Trimming to N hours is a script, which is the path 
 design already points at for derived or multi-step capability.
 
 Unverified, in order of importance:
-- the merged form as rendered: the names block and the collapsed box have not
-  been seen in a browser (the helper text itself is proven to render — an
-  `MALFORMED_ARGUMENT` from an earlier release was visible on screen, which is
-  how the key bug was found);
+- the box opened by a row's grants, and the hidden "Response variable" row —
+  both ride proven mechanisms (the `expanded` serialization is asserted, the
+  planted-style rail is proven live) but neither has been seen in a browser
+  yet;
 - `read_only` for a grant-only tool, which has no author to ask;
 - two bundles pinning one action to different targets: core merges tools by equality,
   so one pin would survive. Not exercised.

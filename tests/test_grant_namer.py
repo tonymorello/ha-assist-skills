@@ -108,6 +108,13 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     rules = re.findall(r'"([^"]+)"', style_block)
     assert ".target.error { display: none; }" in rules
     assert not any("ha-automation-row-targets" in r for r in rules)
+    # The trailing "Response variable" row is script plumbing this integration
+    # never reads (Grant.as_config drops it) and ActionSelectorConfig has no
+    # knob to hide it. It is the sibling <ha-settings-row> after
+    # <ha-service-control> in ha-automation-action-service's shadow — the
+    # sibling rule can only match there, because a host is never inside its
+    # own shadow, so the service control's own rows stay untouched.
+    assert "ha-service-control + ha-settings-row { display: none; }" in rules
     assert "MutationObserver" in source
     # Planting alone is not enough when a row re-renders later: removing a
     # target re-creates the target row's shadow root, which painted the chip

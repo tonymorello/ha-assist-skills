@@ -357,6 +357,49 @@ def test_the_box_is_closed(registry):
     assert box.options["collapsed"] is True
 
 
+def box_of(result) -> section:
+    return next(
+        val for val in result["data_schema"].schema.values() if isinstance(val, section)
+    )
+
+
+def test_an_edit_of_a_row_with_tools_opens_the_box(registry):
+    """A row that declares tools opens on them. The edit is about those rows;
+    a closed box would hide the work the author opened the dialog for."""
+    entry = FakeEntry(
+        {"k1": make_skill("k1", "Weather Today", body="old", actions=["weather.get_forecasts"])}
+    )
+    shown = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+    assert box_of(shown).options["collapsed"] is False
+
+
+def test_an_edit_of_a_row_without_tools_keeps_the_box_closed(registry):
+    """Empty stays empty: writing the procedure is the whole edit."""
+    entry = FakeEntry({"k1": make_skill("k1", "Weather Today", body="old")})
+    shown = asyncio.run(
+        skill_flow(entry, source=SOURCE_RECONFIGURE, subentry_id="k1").async_step_reconfigure(None)
+    )
+    assert box_of(shown).options["collapsed"] is True
+
+
+def test_a_refused_grant_reopens_the_box_over_the_picks(registry):
+    """A refused pick is the author mid-work in that box: the re-shown form
+    carries their picks and must show them, not a closed heading."""
+    result = add_skill(FakeEntry({}), grants=[{"action": "light.turn_on", "alias": "no spaces!"}])
+    assert result["errors"] == {"base": "tool_name_invalid"}
+    assert box_of(result).options["collapsed"] is False
+
+
+def test_a_refused_skill_keeps_the_box_open_over_valid_grants(registry):
+    """The grants passed their checks and are carried on the flow; a refusal
+    about the procedure must not close the box over them."""
+    result = add_skill(FakeEntry({}), skill={**GOOD, CONF_BODY: "   "}, grants=PICKED)
+    assert result["errors"] == {"base": "body_required"}
+    assert box_of(result).options["collapsed"] is False
+
+
 def test_the_form_carries_no_tool_name_list(registry):
     """The list of defined tool names under the procedure was removed as
     redundant: the grant box shows the rows and the namer stamps their names.

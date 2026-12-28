@@ -57,6 +57,12 @@
  *    Every planted root is also watched for added elements, so a row that
  *    re-renders later (removing a target re-creates the target row's shadow)
  *    is decorated before its first paint, not on the next poll tick.
+ *  - Display: the action editor's trailing "Response variable" row is hidden.
+ *    A grant stores no response variable (`Grant.as_config` drops it) and
+ *    `ActionSelectorConfig` has no knob to hide the row, so the only lever
+ *    is our planted style: a sibling rule for the `ha-settings-row` that
+ *    follows `ha-service-control` inside the service element's shadow. It
+ *    cannot match anywhere else — a host is never inside its own shadow.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -124,6 +130,19 @@
     // from the schema gate, not the selector. .target.error is only ever set
     // for an empty required target; missing targets use .warning, which stays.
     ".target.error { display: none; }",
+    // The action editor's trailing "Response variable" row: rendered as a
+    // sibling <ha-settings-row> right after <ha-service-control> inside
+    // ha-automation-action-service's shadow (frontend
+    // src/panels/config/automation/action/types/ha-automation-action-service.ts,
+    // dev). It is inert for a grant — `Grant.as_config` drops
+    // response_variable — and ActionSelectorConfig offers no knob to hide
+    // it, so the rule is ours. The sibling combinator holds within one
+    // shadow root, and no shadow root but the service element's can contain
+    // a <ha-service-control> element (a host is never inside its own
+    // shadow), so this matches exactly the row that trails the service
+    // picker — target and data controls inside ha-service-control's own
+    // shadow are untouched.
+    "ha-service-control + ha-settings-row { display: none; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {
