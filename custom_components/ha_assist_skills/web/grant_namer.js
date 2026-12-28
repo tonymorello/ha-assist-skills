@@ -41,11 +41,12 @@
  *    "No Target Set" chip. In an automation that means the action will call
  *    nothing; in a skill grant an open target is the design — the assistant
  *    chooses it at call time — so the chip is a false alarm. Inside our own
- *    dialogs only, the script hides the chip's error variant. The chip is a
+ *    dialogs only, the script hides the chip's error state. The chip is a
  *    `.target` element carrying `.error` inside `ha-automation-row-targets`'s
  *    shadow (`ha-automation-row-targets.ts::_renderTargetBadge`, 2026.12);
- *    `display` does not inherit across shadow boundaries, so the rule rides
- *    the same style element planted into every shadow root of our dialog.
+ *    `display` does not inherit across shadow boundaries, so the rule is a
+ *    bare selector riding the style element planted into every shadow root of
+ *    our dialog — scoping comes from the schema gate, not the selector.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -104,9 +105,15 @@
     // written as \n\n in strings.json collapse without this.
     "p { white-space: pre-wrap; }",
     // An open target is intentional here, so the chip's "no target" error
-    // state is not one. Scoped to the target row on purpose: a missing
-    // entity's chip lives there too, and nothing else uses .target.error.
-    "ha-automation-row-targets .target.error { display: none; }",
+    // state is not one. The chip is a .target.error element inside
+    // ha-automation-row-targets' shadow, and a descendant combinator CANNOT
+    // cross a shadow boundary — `ha-automation-row-targets .target.error`
+    // matched nothing (verified live, vm106; unlike text-transform, display
+    // does not inherit). The bare selector is correct precisely because the
+    // style is planted into every shadow root of OUR dialog: scoping comes
+    // from the schema gate, not the selector. .target.error is only ever set
+    // for an empty required target; missing targets use .warning, which stays.
+    ".target.error { display: none; }",
   ].join("\n");
 
   const forEachShadow = (root, fn) => {

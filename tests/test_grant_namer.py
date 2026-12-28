@@ -7,6 +7,7 @@ silent drift between them would show rows named one way and tools offered
 another.
 """
 
+import re
 from pathlib import Path
 
 from custom_components.ha_assist_skills import DOMAIN, model
@@ -95,11 +96,18 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     # a target but has none (ha-automation-row-targets.ts::_renderTargetBadge
     # renders a .target element with .error when the target is empty and
     # required). A skill grant with an open target is the design, so the chip
-    # is a false alarm here. `display` does NOT inherit across shadow
-    # boundaries like text-transform does, so the rule lives inside the same
-    # planted style — every shadow root of the dialog gets it — and is scoped
-    # to the target row so no other dialog element is touched.
-    assert "ha-automation-row-targets .target.error { display: none; }" in source
+    # is a false alarm here. The rule MUST be a bare selector: descendant
+    # combinators do not cross shadow boundaries, so a host-anchored
+    # selector matched nothing (verified live on vm106, 2026-12-28) — unlike
+    # the text-transform rules, `display` does not inherit and has to apply
+    # to the element inside its own shadow. Scoping is the schema gate on the
+    # dialog, not the selector. Checked against the quoted rule strings the
+    # style joins into — the comments may quote the dead selector, the
+    # emitted rules must not.
+    style_block = source.split("const GSN_STYLE = [")[1].split("].join")[0]
+    rules = re.findall(r'"([^"]+)"', style_block)
+    assert ".target.error { display: none; }" in rules
+    assert not any("ha-automation-row-targets" in r for r in rules)
     assert "MutationObserver" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:
