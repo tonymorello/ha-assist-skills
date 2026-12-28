@@ -39,14 +39,9 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
-            "available": {
-              "name": "Available tools",
-              "description": "Every tool this bundle offers, from every skill across all bundles. Each skill's own tools become callable when the assistant reads that skill. A procedure may name what appears here and tools Home Assistant offers on its own, not another skill's; picks made in the box below join this list after the save.\n{tools}",
-              "data": {}
-            },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares become callable when the assistant reads the skill. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares are offered to every assistant enabled on this bundle, from the moment the bundle is enabled. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
               "data": {
                 "actions": "Tools"
               }
@@ -67,14 +62,9 @@
             "body": "Markdown the assistant follows, edited as a template. Templates are rendered when the skill is read, never in the index. Up to 20000 characters."
           },
           "sections": {
-            "available": {
-              "name": "Available tools",
-              "description": "Every tool this bundle offers, from every skill across all bundles. Each skill's own tools become callable when the assistant reads that skill. A procedure may name what appears here and tools Home Assistant offers on its own, not another skill's; picks made in the box below join this list after the save.\n{tools}",
-              "data": {}
-            },
             "capabilities": {
               "name": "Expose tools",
-              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares become callable when the assistant reads the skill. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
+              "description": "Allow the agent to access Home Assistant's actions and services as tools. Any parameters set in the configuration will be enforced, the agent will only be able to pick the parameters that are left deliberately blank.\n\nEach row becomes one tool the assistant can call: its menu can Rename it — the name the tool is offered under (lowercase letters, digits, _ and -, up to 64 characters) — and Add note, which adds to what the assistant reads about it. A row left unnamed is saved under the name its action derives: weather.get_forecasts becomes weather__get_forecasts.\n\nThe tools a skill declares are offered to every assistant enabled on this bundle, from the moment the bundle is enabled. A procedure names these tools and tools Home Assistant offers on its own; naming a tool another skill declares is a mistake unless it is redeclared here identically — same action, same parameters — which shares the tool rather than claiming a name.",
               "data": {
                 "actions": "Tools"
               }

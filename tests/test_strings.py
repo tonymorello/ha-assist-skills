@@ -105,8 +105,7 @@ def test_the_form_fields_are_all_described():
         for section_name, section_form in (form.get("sections") or {}).items():
             assert section_form["name"].strip(), f"skill/{step}.{section_name}"
             assert section_form["description"].strip(), f"skill/{step}.{section_name}"
-            # `data` must exist; an empty map is honest for a section with no
-            # fields — the read-only mirror box renders prose only.
+            # `data` must exist for every section.
             assert "data" in section_form, f"skill/{step}.{section_name}"
 
     bundle_form = strings()["config"]["step"]["user"]
@@ -194,9 +193,9 @@ def test_placeholders_are_the_ones_the_flow_supplies():
 
     raw = json.dumps(strings()["config_subentries"])
     used = set(re.findall(r"\{(\w+)\}", raw))
-    # `tools` is the mirror box's list; the old `names` reference line must
-    # not come back: an unfilled placeholder shows braces in the dialog.
-    assert used == {"slug", "reasons", "granted_by", "tools"}, f"the row strings ask for {sorted(used)}"
+    # The mirror box is gone; a placeholder nothing fills shows braces in
+    # the dialog, so the set is exactly what the flow supplies.
+    assert used == {"slug", "reasons", "granted_by"}, f"the row strings ask for {sorted(used)}"
     for name in used:
         assert f'"{name}"' in source, f"{name} is asked for but never supplied"
 

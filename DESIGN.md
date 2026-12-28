@@ -373,18 +373,16 @@ The rules that keep it small, in the order they are enforced:
    so a tool redeclared across bundles hands the model one copy, not two namespaced
    duplicates; the same action pinned differently stays two tools with two names.
 
-**When a tool enters.** A skill's tools are coupled to it: an instance offers the
-reader alone, and the read is what joins them. `skills_read` runs inside the chat
-log's context, so it reaches the API instance Home Assistant pinned to this
-conversation (core's `current_chat_log` contextvar) and appends the skill's tools
-to that live list; core resolves tool names from the instance at call time, so a
-tool is callable in the same turn that read its skill. The read is also recorded
-against the conversation id — the instance itself is cached per conversation so
-providers can cache the prompt, which is why the join happens at the read rather
-than the next build — and an instance rebuilt later starts from what that
-conversation unlocked. Nothing in core or in the agent integration changes; the
-same-turn call hinges on the endpoint accepting tool names it was not shown on
-the wire, which is the accepted consequence of an unconstrained local endpoint.
+**When a tool enters.** With the bundle. An instance offers the reader and every
+tool the bundle's skills declare, deduplicated at load by name plus declaration,
+so two skills redeclaring one tool hand the model a single copy while each row
+keeps its own. A read-gated variant shipped in 0.7.0 — tools joining the session
+at the read through core's `current_chat_log` contextvar — and the live test on
+VM106 settled it: the agent integration builds its request shape once per turn,
+so a tool appended mid-turn never reaches the wire in that turn, and a model
+shown the name only in a tool result does not call it. Eager loading is the
+honest contract: what the index lists is on the wire from the first request, and
+a skill stays self-contained because its declaration lives in its own row.
 
 Calling it follows core's own `CallActionTool`: the fields go as the action's data,
 the target goes as `target` — so an area or a device becomes its entities the way a
@@ -466,13 +464,16 @@ changes — `model.parse_bundle` is already the only reader.
   offer it once, and existence checked at save and at call. Aiming at the exact gap
   observed on VM106 — a voice assistant with no path to `weather.get_forecasts`.
   Not yet exercised in a live turn.
-- **B8 — tools coupled to the skill.** Done in code (0.7.0, Tony's ruling
-  2026-12-28): identity is name plus declaration (`declaration_key`), tools enter
-  the registry only when their skill is read, and the read joins them to the live
-  session instance through core's `current_chat_log` contextvar — callable in the
-  same turn, no change to core or to the agent integration. Per-conversation read
-  state so a rebuilt instance does not walk backwards. The same-turn call hinges on
-  the endpoint accepting names it was not shown; VM106 is the test.
+- **B8 — tools coupled to the skill.** Reverted to eager loading (0.8.0, Tony's
+  decision 2026-12-28 after the VM106 trace): the identity ruling stands —
+  identity is name plus declaration (`declaration_key`), identical redeclaration
+  is sharing collapsed at load, a differing declaration is refused at save naming
+  the owner — but the tools load with the bundle instead of entering at the
+  read. The read-gate's same-turn call required the agent integration to rebuild
+  its tool list mid-turn; our fork snapshots it once per turn, so the join was
+  invisible on the wire. Rejected as over-engineering: an author reading
+  `read_skill` should not be a precondition for a call that the index already
+  announced.
 - **B7 — agents authoring skills, and a review surface.** Deferred until the next
   live run shows what agents actually want to write.
 
@@ -485,7 +486,7 @@ correct it.
 
 ## Verification
 
-- `tests/` run against core 2026.12 in the ha-assist-memory venv — 206 tests: model
+- `tests/` run against core 2026.12 in the ha-assist-memory venv — 200 tests: model
 validation and slug rules, reading rows, the flattening plan, index composition
 (bodies absent, and the capability note only when a skill declares one), reference
 resolution, render-on-read with a real `HomeAssistant`, the reader's error paths and its live reads after an edit or a
@@ -502,10 +503,8 @@ is absent from the model's schema and the call uses the author's value,
 the form refusing a value that is not an action id, an action the registry does not
 know, a name claimed as a different tool than its owner declares — naming that
 owner — and more than the cap, while the identical redeclaration is accepted as
-sharing, tools gated on the read: a fresh session offers the reader alone, a read
-joins the skill's tools to the live instance through core's `current_chat_log`
-contextvar, the read belongs to its conversation and survives an instance rebuild,
-and a read outside a conversation claims nothing,
+sharing, tools loaded with the bundle: an instance offers the reader and every
+declared tool, two skills redeclaring one tool offer it once,
 granted tools built against a real service registry and called through it
 (the action's own fields and selectors offered, the target passed as a target and
 reaching the handler that way, a response asked for only when `supports_response`
@@ -580,7 +579,7 @@ set layer, since two bundles are two entries. No runtime deps.
 
 ## Status
 
-206 tests pass locally; the flow is driven directly, including the single-screen
+200 tests pass locally; the flow is driven directly, including the single-screen
 form, the collapsed box, and the reference block under the procedure field, and
 the strings guards assert the keys the frontend reads (including `sections.*`)
 and that no value carries a literal brace.

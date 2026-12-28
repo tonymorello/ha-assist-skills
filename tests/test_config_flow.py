@@ -73,16 +73,6 @@ def test_the_bundle_form_asks_for_one_name():
 # --- the skill form ----------------------------------------------------------
 
 
-def test_the_mirror_section_serializes_as_a_closed_box():
-    """The dialog receives the mirror as an expandable carrying no fields:
-    a heading and its description are all it has to render."""
-    fields = as_the_frontend_sees(_skill_schema(["get_weather_now"]))
-    mirror = next(f for f in fields if f["name"] == "available")
-    assert mirror["type"] == "expandable"
-    assert mirror["expanded"] is False
-    assert mirror["schema"] == []
-
-
 def test_the_skill_form_has_its_three_fields_and_a_collapsed_box():
     """One screen: what the skill says, and the grants behind an expandable box.
 

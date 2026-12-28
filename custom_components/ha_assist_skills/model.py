@@ -547,11 +547,9 @@ _EMPTY = (
 # an action you call, and the index lists a grant under the skill that grants it so
 # a procedure and the tool list agree without anyone translating between them.
 _GRANTS_LINE = (
-    "Each skill may grant tools you may call directly. They are listed under "
-    "the skill that grants them and become callable the moment you read that "
-    "skill — name them exactly, in that same turn. Before you have read a "
-    "skill its tools are not callable; never call a tool you have not read, "
-    "and never invent a name."
+    "Each skill may also grant tools you may call directly. They are listed "
+    "under the skill that grants them, and you call them by the names listed "
+    "there. Never invent a name."
 )
 
 
