@@ -46,7 +46,12 @@
  *    shadow (`ha-automation-row-targets.ts::_renderTargetBadge`, 2026.12);
  *    `display` does not inherit across shadow boundaries, so the rule is a
  *    bare selector riding the style element planted into every shadow root of
- *    our dialog — scoping comes from the schema gate, not the selector.
+ *    our dialog — scoping comes from the schema gate, not the selector. The
+ *    style element is PREPENDED into the root, not appended: appended it left
+ *    the chip briefly visible before the rule hid it, and prepending fixed it
+ *    (Tony, `1d0a0c8`, verified live on vm106). Why position mattered is not
+ *    identified — no higher-specificity declaration competes on `display` —
+ *    keep the prepend.
  *    Every planted root is also watched for added elements, so a row that
  *    re-renders later (removing a target re-creates the target row's shadow)
  *    is decorated before its first paint, not on the next poll tick.
@@ -166,15 +171,12 @@
   };
 
   // Rows re-render after the dialog was decorated: removing a target
-  // re-creates the target row's shadow root, which paints the chip unstyled
-  // until the next poll tick — observed live as a brief flash (vm106,
-  // 2026-12-28). Mutation callbacks are microtasks that run before the next
-  // paint, so watching every planted root for added elements lands the rules
-  // in a freshly created shadow root before its chip is ever visible.
-  // Observers fire once more when a plant lands inside a watched root;
-  // plantStyle/watchRoot accept only ShadowRoots, so that follow-up record
-  // terminates instead of chaining (see above). The poll stays as the
-  // backstop for roots that existed before we ever looked.
+  // re-creates the target row's shadow root, so a planted style alone does
+  // not reach the new chip. Mutation callbacks are microtasks that run before
+  // the next paint, so watching every planted root for added elements lands
+  // the rules in a freshly created shadow root before its chip is ever
+  // visible. The poll stays as the backstop for roots that existed before we
+  // ever looked.
   const observedRoots = new WeakSet();
   const watchRoot = (r) => {
     if (!(r instanceof ShadowRoot) || observedRoots.has(r)) {
