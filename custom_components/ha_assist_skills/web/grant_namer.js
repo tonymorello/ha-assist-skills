@@ -47,6 +47,9 @@
  *    `display` does not inherit across shadow boundaries, so the rule is a
  *    bare selector riding the style element planted into every shadow root of
  *    our dialog — scoping comes from the schema gate, not the selector.
+ *    Every planted root is also watched for added elements, so a row that
+ *    re-renders later (removing a target re-creates the target row's shadow)
+ *    is decorated before its first paint, not on the next poll tick.
  */
 (() => {
   if (window.haAssistSkillsGrantNamer) {
@@ -147,17 +150,48 @@
     root.appendChild(style);
   };
 
+  const plantStyle = (r) => {
+    if (r.querySelector("[data-gsn-style]")) {
+      return false;
+    }
+    const style = document.createElement("style");
+    style.setAttribute("data-gsn-style", "");
+    style.textContent = GSN_STYLE;
+    r.appendChild(style);
+    return true;
+  };
+
+  // Rows re-render after the dialog was decorated: removing a target
+  // re-creates the target row's shadow root, which paints the chip unstyled
+  // until the next poll tick — observed live as a brief flash (vm106,
+  // 2026-12-28). Mutation callbacks are microtasks that run before the next
+  // paint, so watching every planted root for added elements lands the rules
+  // in a freshly created shadow root before its chip is ever visible. The
+  // poll stays as the backstop for roots that existed before we ever looked.
+  const observedRoots = new WeakSet();
+  const watchRoot = (r) => {
+    if (observedRoots.has(r)) {
+      return;
+    }
+    observedRoots.add(r);
+    new MutationObserver((records) => {
+      for (const rec of records) {
+        for (const node of rec.addedNodes) {
+          if (node.nodeType === 1) {
+            plantInShadows(node);
+          }
+        }
+      }
+    }).observe(r, { childList: true, subtree: true });
+  };
+
   const plantInShadows = (host) => {
     let planted = 0;
     forEachShadow(host.shadowRoot ?? host, (r) => {
-      if (r.querySelector("[data-gsn-style]")) {
-        return;
+      if (plantStyle(r)) {
+        planted++;
       }
-      const style = document.createElement("style");
-      style.setAttribute("data-gsn-style", "");
-      style.textContent = GSN_STYLE;
-      r.appendChild(style);
-      planted++;
+      watchRoot(r);
     });
     return planted;
   };

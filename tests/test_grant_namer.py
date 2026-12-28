@@ -109,6 +109,17 @@ def test_the_namer_lowercases_the_header_display_only_in_our_flow():
     assert ".target.error { display: none; }" in rules
     assert not any("ha-automation-row-targets" in r for r in rules)
     assert "MutationObserver" in source
+    # Planting alone is not enough when a row re-renders later: removing a
+    # target re-creates the target row's shadow root, which painted the chip
+    # unstyled until the next poll tick (flash, observed live vm106
+    # 2026-12-28). Every planted root must also be watched for added
+    # elements; Mutation callbacks are microtasks and run before the paint,
+    # so the rules land in a fresh shadow root before its chip is visible.
+    # The poll stays as the backstop, not the mechanism.
+    assert "observedRoots = new WeakSet()" in source
+    assert ".observe(r, { childList: true, subtree: true })" in source
+    assert "rec.addedNodes" in source
+    assert "watchRoot(r)" in source
     assert 'node.tagName === "DIALOG-DATA-ENTRY-FLOW"' in source
     # The flow host is persistent inside <home-assistant> (observed live:
     # path body/home-assistant/dialog-data-entry-flow; opening a dialog
