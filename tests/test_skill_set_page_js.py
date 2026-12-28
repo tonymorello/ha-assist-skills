@@ -71,9 +71,12 @@ def test_a_move_is_one_call_to_the_service_and_the_ids_are_the_rows_own():
 
 
 def test_the_picker_lists_sets_from_core_and_never_this_rows_own():
+    """`hass.callWS({type: "config_entries/get", domain})` is the exact call
+    core's `getConfigEntries` data helper makes at frontend 20261223.0 —
+    invented APIs do not exist here (`connection.callMessage` threw live,
+    2026-12-28)."""
     source = js()
-    assert 'callMessage("config_entries/list"' in source
-    assert "handler: DOMAIN" in source
+    assert 'callWS({ type: "config_entries/get", domain: DOMAIN })' in source
     assert "e.entry_id !== row.entry.entry_id" in source
 
 

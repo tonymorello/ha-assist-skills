@@ -95,9 +95,10 @@
     const fill = async () => {
       let entries;
       try {
-        entries = await hass.connection.callMessage("config_entries/list", {
-          handler: DOMAIN,
-        });
+        // `config_entries/get` with a domain filter — the call core's own
+        // `getConfigEntries` data helper makes (`hass.callWS` is the
+        // documented one-shot; there is no `connection.callMessage`).
+        entries = await hass.callWS({ type: "config_entries/get", domain: DOMAIN });
       } catch (err) {
         body.textContent = `Could not list the skill sets: ${err.message || err}`;
         return;
