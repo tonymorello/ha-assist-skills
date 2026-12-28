@@ -139,14 +139,12 @@ spelling (`weather.get_forecasts` becomes `weather__get_forecasts`), stated in
 the box. A reference line under the procedure field once printed the exact
 names wherever the flow knew them — an edit's stored grants, or a refused
 submit's picks; it was removed as redundant, since the grant box shows the
-rows and the frontend namer stamps their names on them. What replaced it is
-a read-only mirror: when any tool is active anywhere, the form carries an
-empty `available` section between the procedure and the picker whose
-description is the list (`{tools}`, built by `_active_tool_names` from every
-enabled bundle's stored rows — the same read the tools seam makes, so it
-cannot drift). An empty section serializes as an expandable with no fields;
-heading and description are all it renders. With nothing active it is not
-added at all — an empty box would promise a list and show none.
+rows and the frontend namer stamps their names on them. What replaced it —
+a read-only mirror: an empty `available` section between the procedure and
+the picker whose description was the tool list, built live from every
+enabled bundle's stored rows — was itself removed in 0.8.0 as redundant:
+with tools loading with the bundle, the picker shows each row's own
+declaration and the declared tools ride every prompt anyway.
 This is
 the trade the collapsed box makes knowingly: a core form cannot re-render while
 the author types, so a fresh pick's name appears after the save rather than as
@@ -463,7 +461,8 @@ changes — `model.parse_bundle` is already the only reader.
   action's own name as the tool name, equality so two bundles redeclaring one tool
   offer it once, and existence checked at save and at call. Aiming at the exact gap
   observed on VM106 — a voice assistant with no path to `weather.get_forecasts`.
-  Not yet exercised in a live turn.
+  Not yet exercised in a live turn at the time of writing; since proven —
+  the live run recorded in Status below called a granted action end to end.
 - **B8 — tools coupled to the skill.** Reverted to eager loading (0.8.0, Tony's
   decision 2026-12-28 after the VM106 trace): the identity ruling stands —
   identity is name plus declaration (`declaration_key`), identical redeclaration
@@ -580,7 +579,7 @@ set layer, since two bundles are two entries. No runtime deps.
 ## Status
 
 200 tests pass locally; the flow is driven directly, including the single-screen
-form, the collapsed box, and the reference block under the procedure field, and
+form and the collapsed box, and
 the strings guards assert the keys the frontend reads (including `sections.*`)
 and that no value carries a literal brace.
 
@@ -611,5 +610,7 @@ by the merged dialog: nothing in a row says which dialog wrote it, and the edit
 opens on the whole row from what is stored.
 
 Publishing: GitHub, decided 2026-12-22 (`tonymorello/ha-assist-skills`, public)
-with `hacs.json` and the house badge pattern; release 0.6.0. Nothing is pushed
-yet — the push is Tony's go.
+with `hacs.json` and the house badge pattern; release tag `v0.6.0`, branches
+`main` (default) + `dev`. `dev` carries 0.7.0 and 0.8.0 and is pushed to
+`github/dev`; the 0.8.0 tag and the merge to `main` remain Tony's call — a
+push to `main` is an update request to everyone who installed it.

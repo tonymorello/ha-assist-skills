@@ -52,9 +52,9 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    (`weather.get_forecasts` → `weather__get_forecasts`), and the row carries
    that name the moment the action is chosen — a small frontend extension ships
    with the integration for exactly this; the save repeats and validates it.
-   That spelling is what the procedure must use; when any tool is active, a
-   collapsed **Available tools** box lists every tool the assistant holds right
-   now, across all active skills.
+   That spelling is what the procedure must use. The tools a skill declares
+   are offered to every assistant enabled on this bundle, from the moment the
+   bundle is enabled.
    A row's menu can **Rename** it — the tool is then offered under that name,
    and the procedure must use it (names are lowercase; a mixed-case name is
    corrected on save) — and **Add note** adds to what the assistant
@@ -76,8 +76,10 @@ What you filled in while picking is kept, and it is decided: a field or a target
 filled in is no longer something the assistant can supply, and the action is called
 with your value. A field you left blank stays the assistant's, filled from what the
 action itself documents. A capability that needs several steps together belongs in a
-script. One action may be granted by only one skill in a bundle; the second names it
-in its procedure. A skill grants at most 8 actions, because every grant is a tool in
+script. Two skills may declare one action identically — same action, same pinned
+parameters — which shares the tool rather than claiming the name twice; a name
+claimed with a different tool is refused at save, naming the row that owns it.
+A skill grants at most 8 actions, because every grant is a tool in
 every prompt the bundle is enabled for.
 
 Tools are built when the assistant is asked, not when you save: editing a skill
