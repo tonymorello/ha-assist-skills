@@ -37,6 +37,7 @@ from homeassistant.exceptions import HomeAssistantError
 from . import model
 from .const import CONF_API_ID, CONF_BODY, CONF_DESCRIPTION, CONF_SLUG, DOMAIN
 from .llm_api import EntryAPIRegistry, api_id_for
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,20 +45,28 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the integration (config entries only)."""
     hass.data.setdefault(DOMAIN, {})
-    await _offer_grant_namer(hass)
+    async_setup_services(hass)
+    await _offer_frontend_extensions(hass)
     return True
 
 
-async def _offer_grant_namer(hass: HomeAssistant) -> None:
-    """Ship the small frontend extension that names grant rows as they are built.
+async def _offer_frontend_extensions(hass: HomeAssistant) -> None:
+    """Ship the two small frontend extensions this integration needs.
 
-    The core action editor offers no alias field and no hook, so the browser is
-    the only place a row can carry its name before the form is saved. The
-    integration serves `web/grant_namer.js` as a static file and registers it
-    as extra frontend JS — the route custom panels take (see dynalite's
-    `async_register_static_paths`). The script acts only inside this
-    integration's dialogs; the save path stays the authority on names, and it
-    validates a stamped name like any other.
+    Both exist because the core UI offers no hook where we need one, and both
+    decorate only our own screens; the save path and the service stay the
+    authorities.
+
+    - `web/grant_namer.js` names grant rows as they are built: the core action
+      editor offers no alias field, so the browser is the only place a row can
+      carry its name before the form is saved.
+    - `web/skill_set_page.js` calls a set by its real name on our page (core's
+      "Add entry" button reads "Add skill set") and adds "Move to another
+      skill set" to the skill rows' menu — a move is core's add-and-remove
+      pair, executed by the `move_skill` service here.
+
+    The files are served as static paths and registered as extra frontend JS —
+    the route custom panels take (see dynalite's `async_register_static_paths`).
     """
     if "http" not in hass.config.components:
         # No HTTP server means no frontend to serve; the config flow works
@@ -67,12 +76,13 @@ async def _offer_grant_namer(hass: HomeAssistant) -> None:
     from homeassistant.components import frontend  # noqa: PLC0415
     from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
 
-    url = f"/local/{DOMAIN}_grant_namer.js"
-    path = str(pathlib.Path(__file__).parent / "web" / "grant_namer.js")
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(url, path, cache_headers=False)]
-    )
-    frontend.add_extra_js_url(hass, url)
+    for name in ("grant_namer", "skill_set_page"):
+        url = f"/local/{DOMAIN}_{name}.js"
+        path = str(pathlib.Path(__file__).parent / "web" / f"{name}.js")
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(url, path, cache_headers=False)]
+        )
+        frontend.add_extra_js_url(hass, url)
 
 
 def _ensure_api_id(hass: HomeAssistant, entry: ConfigEntry) -> str:

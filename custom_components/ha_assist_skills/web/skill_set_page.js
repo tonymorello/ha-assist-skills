@@ -1,0 +1,217 @@
+/**
+ * ha-assist-skills — the skill set page
+ * (c) 2026 Antonio Morello — MIT license
+ *
+ * Two decorations on this integration's own page (Settings → Devices &
+ * Services → Assist Skills), and nowhere else:
+ *
+ *  - The core button for a new set reads "Add skill set". The label is core's
+ *    (`ui.panel.config.integrations.integration_page.add_entry`) and an
+ *    integration cannot rename core strings, so the text is replaced here —
+ *    only inside the page element whose own `domain` is ours.
+ *  - Each skill row's menu gains "Move to another skill set". The menu belongs
+ *    to core (`ha-config-sub-entry-row.ts`): devices, services, entities,
+ *    rename, delete — with no extension point. Its handler switches on the
+ *    values it knows and ignores anything else, so an inserted item is safe to
+ *    answer here. Choosing it opens a small overlay listing the other sets;
+ *    the move itself is one call to the integration's `move_skill` service,
+ *    which refuses a name or identifier already taken in the destination — and
+ *    that refusal is what the overlay then shows. Nothing here is
+ *    authoritative: the service is.
+ *
+ * Same rails as grant_namer.js: extra frontend JS, shadow walking, re-check on
+ * mutation. The overlay lives in the light DOM on purpose — a shadow re-render
+ * of the page cannot strand a dialog inside it.
+ */
+(() => {
+  if (window.haAssistSkillsSetPage) {
+    return;
+  }
+  window.haAssistSkillsSetPage = true;
+
+  const DOMAIN = "ha_assist_skills";
+  const PAGE = "ha-config-integration-page";
+  const ROW = "ha-config-sub-entry-row";
+  const MOVE_VALUE = "gsn-move";
+  const ADD_OLD = "Add entry";
+  const ADD_NEW = "Add skill set";
+  const MOVE_LABEL = "Move to another skill set";
+
+  const forEachShadow = (root, fn) => {
+    fn(root);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) {
+        forEachShadow(el.shadowRoot, fn);
+      }
+    }
+  };
+
+  const theHass = () => {
+    const app = document.querySelector("home-assistant");
+    return app && app.hass;
+  };
+
+  // --- the move overlay -------------------------------------------------------
+  // A plain light-DOM overlay: the core dialog helpers are bundled modules,
+  // out of reach from extra JS, and a picker over a handful of names does not
+  // need one.
+
+  const openMove = async (row) => {
+    const hass = theHass();
+    const sub = row.data && row.data.subEntry;
+    if (!hass || !sub) {
+      return;
+    }
+
+    const overlay = document.createElement("div");
+    overlay.setAttribute(
+      "style",
+      "position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.5);" +
+        "display:flex;align-items:center;justify-content:center"
+    );
+    const card = document.createElement("div");
+    card.setAttribute(
+      "style",
+      "background:var(--card-background-color,#fff);color:var(--primary-text-color,#222);" +
+        "border-radius:12px;padding:16px;min-width:280px;max-width:90vw;" +
+        "max-height:80vh;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)"
+    );
+    const title = document.createElement("div");
+    title.setAttribute("style", "font-weight:500;font-size:16px;margin-bottom:8px");
+    title.textContent = `Move "${sub.title}" to another skill set`;
+    const body = document.createElement("div");
+    card.appendChild(title);
+    card.appendChild(body);
+    overlay.appendChild(card);
+    overlay.addEventListener("click", (ev) => {
+      if (ev.target === overlay) {
+        overlay.remove();
+      }
+    });
+    document.body.appendChild(overlay);
+
+    const fill = async () => {
+      let entries;
+      try {
+        entries = await hass.connection.callMessage("config_entries/list", {
+          handler: DOMAIN,
+        });
+      } catch (err) {
+        body.textContent = `Could not list the skill sets: ${err.message || err}`;
+        return;
+      }
+      const targets = (entries || []).filter(
+        (e) => e.entry_id !== row.entry.entry_id
+      );
+      if (!targets.length) {
+        body.textContent = "There is no other skill set to move to yet.";
+        return;
+      }
+      for (const target of targets) {
+        const item = document.createElement("div");
+        item.setAttribute("role", "button");
+        item.setAttribute(
+          "style",
+          "padding:10px 8px;cursor:pointer;border-radius:8px"
+        );
+        item.textContent = target.title || target.entry_id;
+        item.addEventListener("mouseenter", () => {
+          item.style.background = "var(--dark-hover-color, rgba(0,0,0,.08))";
+        });
+        item.addEventListener("mouseleave", () => {
+          item.style.background = "";
+        });
+        item.addEventListener("click", async () => {
+          try {
+            await hass.callService(DOMAIN, "move_skill", {
+              entry_id: row.entry.entry_id,
+              subentry_id: sub.subentry_id,
+              target_entry_id: target.entry_id,
+            });
+            overlay.remove();
+          } catch (err) {
+            body.textContent = err.message || String(err);
+          }
+        });
+        body.appendChild(item);
+      }
+    };
+    fill();
+  };
+
+  // --- the row menu -----------------------------------------------------------
+  // The item goes in before "Rename"; the dropdown's own `wa-select` is
+  // answered for our value only, and the core handler ignores what it does not
+  // know. Insertion is idempotent because lit re-renders the menu.
+
+  const decorateRow = (row) => {
+    const root = row.shadowRoot;
+    if (!root) {
+      return;
+    }
+    const dropdown = root.querySelector("ha-dropdown");
+    if (!dropdown) {
+      return;
+    }
+    if (!dropdown.querySelector(`ha-dropdown-item[value="${MOVE_VALUE}"]`)) {
+      const item = document.createElement("ha-dropdown-item");
+      item.setAttribute("value", MOVE_VALUE);
+      item.textContent = MOVE_LABEL;
+      const rename = dropdown.querySelector(
+        'ha-dropdown-item[value="rename"]'
+      );
+      dropdown.insertBefore(item, rename || dropdown.firstChild);
+    }
+    if (!row.__gsnMoveListener) {
+      row.__gsnMoveListener = true;
+      dropdown.addEventListener("wa-select", (ev) => {
+        const item = ev.detail && ev.detail.item;
+        if (item && item.value === MOVE_VALUE) {
+          openMove(row);
+        }
+      });
+    }
+  };
+
+  // --- the page ---------------------------------------------------------------
+  // Scoped by the page element's own `domain`: on every other integration's
+  // page this code reads the element, finds it is not ours, and does nothing.
+
+  const decoratePage = (page) => {
+    if (page.domain !== DOMAIN) {
+      return;
+    }
+    const root = page.shadowRoot;
+    if (!root) {
+      return;
+    }
+    for (const button of root.querySelectorAll("ha-button")) {
+      if (button.textContent.trim() === ADD_OLD) {
+        button.textContent = ADD_NEW;
+      }
+    }
+    for (const row of root.querySelectorAll(ROW)) {
+      decorateRow(row);
+    }
+  };
+
+  const scan = () => {
+    forEachShadow(document.body, (root) => {
+      for (const page of root.querySelectorAll(PAGE)) {
+        decoratePage(page);
+      }
+    });
+  };
+
+  // The page element appears when the route opens, and its rows render a
+  // moment later; a mutation observer plus a slow re-check covers both, and
+  // lit's own re-renders (which drop the inserted item) are picked up the same
+  // way. Every operation here checks before it changes, so re-scanning is
+  // harmless.
+  new MutationObserver(scan).observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
+  setInterval(scan, 1000);
+  scan();
+})();

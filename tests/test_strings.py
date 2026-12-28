@@ -221,8 +221,11 @@ def test_the_stated_limits_are_the_limits_the_code_enforces():
 
 
 def test_no_message_mentions_the_retired_group():
-    """The set layer is gone; text that still points at it describes a UI that
-    no longer exists."""
+    """The picker layer — choosing a set while adding — is gone; text that
+    still points at it describes a UI that no longer exists. "skill set" as
+    the name of an entry is NOT a leftover: it is the visible term since
+    2026-12-28 (Tony's decision), and the strings are expected to say it."""
     raw = json.dumps(strings()).lower()
-    for word in ("skill set", "into a set", "its set", "choose a set"):
+    assert "skill set" in raw
+    for word in ("into a set", "its set", "choose a set"):
         assert word not in raw, f"strings still say '{word}'"

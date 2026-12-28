@@ -3,10 +3,10 @@
 [![Add this integration via HACS in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tonymorello&repository=ha-assist-skills&category=integration)
 [![Configure this integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ha_assist_skills)
 
-Procedural knowledge for Home Assistant conversation assistants: **bundles of
-skills**, each a group of procedures an assistant can be given. A skill is a
-name, a short description the assistant routes on, and a procedure it reads when
-a task matches.
+Procedural knowledge for Home Assistant conversation assistants: **skill sets**,
+each a group of procedures an assistant can be given. A skill is a name, a
+short description the assistant routes on, and a procedure it reads when a task
+matches.
 
 A skill names capabilities Home Assistant already exposes — `weather.get_forecasts`,
 `script.morning_report`, `homeassistant__search_actions` — and Home Assistant
@@ -42,7 +42,7 @@ it, so the name and the procedure that says when to use it arrive as one entry.
 
 ## How it works
 
-1. Add the integration once per bundle, and name the bundle ("Kitchen help",
+1. Add the integration once per skill set, and name it ("Kitchen help",
    "Weather"). The name is what an assistant is offered, so a second, unrelated
    set of procedures is a second entry of this integration.
 2. On its page, use **"Add skill"**. One screen writes it: a name, when to use
@@ -53,15 +53,16 @@ it, so the name and the procedure that says when to use it arrive as one entry.
    that name the moment the action is chosen — a small frontend extension ships
    with the integration for exactly this; the save repeats and validates it.
    That spelling is what the procedure must use. The tools a skill declares
-   are offered to every assistant enabled on this bundle, from the moment the
-   bundle is enabled.
+   are offered to every assistant enabled on this skill set, from the moment
+   the set is enabled.
    A row's menu can **Rename** it — the tool is then offered under that name,
    and the procedure must use it (names are lowercase; a mixed-case name is
    corrected on save) — and **Add note** adds to what the assistant
    reads about the tool. A name you set by hand is never overwritten. Each
-   skill is a row with Home
-   Assistant's native edit and delete.
-3. Enable the bundle **in the assistant's own LLM API settings**, as
+   skill is a row with Home Assistant's native edit and delete — and a
+   **Move** item that carries it to another skill set, refusing a name the
+   other set already uses.
+3. Enable the skill set **in the assistant's own LLM API settings**, as
    "Skills: Kitchen". Unchecked, nothing from it reaches that assistant.
 
 Only the index — each skill's name, description, and the actions that skill grants —
@@ -80,7 +81,7 @@ script. Two skills may declare one action identically — same action, same pinn
 parameters — which shares the tool rather than claiming the name twice; a name
 claimed with a different tool is refused at save, naming the row that owns it.
 A skill grants at most 8 actions, because every grant is a tool in
-every prompt the bundle is enabled for.
+every prompt the skill set is enabled for.
 
 Tools are built when the assistant is asked, not when you save: editing a skill
 changes what is offered on the next prompt with no restart, and an action that
@@ -96,9 +97,11 @@ Home Assistant 2026.12 or newer. No runtime dependencies.
 ```
 custom_components/ha_assist_skills/   the integration
   model.py       the stored shape, validation, the index, rendering
-  config_flow.py the bundle entry, and the skill row
+  config_flow.py the skill set entry, and the skill row
   llm_api.py     one API per entry: the index prompt and the skill reader
   tools.py       a granted action, as a tool built from Home Assistant's registry
+  services.py    moving a skill between sets
+  web/           two small frontend extensions: grant naming, the set page
 DESIGN.md        the blueprint, and what was verified against core
 tests/           runs against core 2026.12
 ```

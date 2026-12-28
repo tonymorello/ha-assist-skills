@@ -157,6 +157,26 @@ caught — one submit, refusal, picks and reasons all still on screen. An edit
 opens on the whole row, its identifier in the description, because one form
 now holds both halves.
 
+**What the human is shown.** The visible term for a config entry is "skill
+set" (Tony, 2026-12-28): dialog strings, the README, and the core page all say
+it. The core button label (`ui.panel.config.integrations.integration_page.add_entry`
+— "Add entry") is not overridable from an integration, so `web/skill_set_page.js`
+replaces that text inside the page element whose own `domain` is ours, and
+nowhere else. Internal names stay neutral — `parse_bundle`, the `bundle_name`
+key, the code's prose — because renaming them serves no reader.
+
+**Moving a skill between sets.** The skill row's menu belongs to core
+(`ha-config-sub-entry-row.ts`, frontend tag 20261223.0): devices, services,
+entities, rename, delete — hardcoded, its handler switching on the values it
+knows and ignoring anything else. That ignore is the extension point we use:
+the page shim inserts a "Move to another skill set" item and answers it, opening
+a light-DOM overlay listing the other sets. Core has no move API, so the move is
+the pair — `services.py` registers `move_skill` as add-to-target, remove-from-
+source, carrying the row's data unchanged. What stops a move is the flow's own
+rule: a name or identifier already taken in the destination, refused there so
+two skills never arrive under one name the assistant routes on. Rows written
+before slugs were stored hold none; those are told apart by name alone.
+
 A row may overrule the derived name. Home Assistant's action editor has always
 offered **Rename** and **Add note** on each row's menu, writing `alias` and
 `note` into the action block — core stores them and builds nothing from them.
@@ -601,6 +621,10 @@ the target, not the horizon. Trimming to N hours is a script, which is the path 
 design already points at for derived or multi-step capability.
 
 Unverified, in order of importance:
+- the page shim — the "Add skill set" label, the inserted Move item, and the
+  overlay — and the `move_skill` service have not been exercised in a browser
+  at all; their backend pair (add and remove) is core's, and the menu's
+  ignore-unknown behavior is read from source, not proven live;
 - the box opened by a row's grants, and the hidden "Response variable" row —
   both ride proven mechanisms (the `expanded` serialization is asserted, the
   planted-style rail is proven live) but neither has been seen in a browser
