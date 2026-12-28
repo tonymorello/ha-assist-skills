@@ -147,7 +147,7 @@
     const style = document.createElement("style");
     style.setAttribute("data-gsn-style", "");
     style.textContent = GSN_STYLE;
-    root.appendChild(style);
+    root.prepend(style);
   };
 
   // Only shadow roots carry our rules: a style element or a light-DOM host
@@ -161,7 +161,7 @@
     const style = document.createElement("style");
     style.setAttribute("data-gsn-style", "");
     style.textContent = GSN_STYLE;
-    r.appendChild(style);
+    r.prepend(style);
     return true;
   };
 
