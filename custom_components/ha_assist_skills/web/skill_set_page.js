@@ -9,7 +9,8 @@
  *    (`ui.panel.config.integrations.integration_page.add_entry`) and an
  *    integration cannot rename core strings, so the text is replaced here —
  *    only inside the page element whose own `domain` is ours.
- *  - Each skill row's menu gains "Move to another skill set". The menu belongs
+ *  - Each skill row's menu gains "Move skill" (with the swap icon, styled by
+ *    the same MDI library the core items use). The menu belongs
  *    to core (`ha-config-sub-entry-row.ts`): devices, services, entities,
  *    rename, delete — with no extension point. Its handler switches on the
  *    values it knows and ignores anything else, so an inserted item is safe to
@@ -37,7 +38,13 @@
   const MOVE_VALUE = "gsn-move";
   const ADD_OLD = "Add entry";
   const ADD_NEW = "Add skill set";
-  const MOVE_LABEL = "Move to another skill set";
+  const MOVE_LABEL = "Move skill";
+  // The menu's own items name icons as SVG paths (`ha-svg-icon slot="icon"
+  // .path=…`), and the MDI constants are bundled modules extra JS cannot
+  // import — so the one path is embedded. Path data from @mdi/js v7.4.47
+  // (mdiSwapHorizontal), Apache-2.0; the frontend bundles the same library,
+  // so it renders like the Rename and Delete icons beside it.
+  const MOVE_PATH = "M21,9L17,5V8H10V10H17V13M7,11L3,15L7,19V16H14V14H7V11Z";
 
   const forEachShadow = (root, fn) => {
     fn(root);
@@ -165,7 +172,12 @@
     if (!dropdown.querySelector(`ha-dropdown-item[value="${MOVE_VALUE}"]`)) {
       const item = document.createElement("ha-dropdown-item");
       item.setAttribute("value", MOVE_VALUE);
-      item.textContent = MOVE_LABEL;
+      const icon = document.createElement("ha-svg-icon");
+      icon.setAttribute("slot", "icon");
+      icon.setAttribute("path", MOVE_PATH);
+      icon.path = MOVE_PATH; // the lit property; the attribute covers first paint
+      item.appendChild(icon);
+      item.appendChild(document.createTextNode(MOVE_LABEL));
       const rename = dropdown.querySelector(
         'ha-dropdown-item[value="rename"]'
       );

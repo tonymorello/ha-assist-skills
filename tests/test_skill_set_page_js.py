@@ -53,12 +53,23 @@ def test_the_add_button_is_renamed_and_nothing_else_about_it():
 def test_the_move_item_is_inserted_into_the_core_menu_and_answered_our_value():
     """`ha-config-sub-entry-row.ts` (frontend 20261223.0) builds its menu from
     fixed items and its `_handleMenuAction` switches on the values it knows;
-    an item with an unknown value is ignored by core and answered here."""
+    an item with an unknown value is ignored by core and answered here. The
+    item carries an icon the same way the core items do — `ha-svg-icon
+    slot="icon"` with an embedded @mdi/js v7 path, since the MDI constants
+    are bundled modules extra JS cannot import."""
     source = js()
     assert 'ha-dropdown-item[value="rename"]' in source
     assert "insertBefore" in source
     assert 'addEventListener("wa-select"' in source
     assert "ev.detail.item" in source
+    assert 'MOVE_LABEL = "Move skill"' in source
+    assert 'document.createElement("ha-svg-icon")' in source
+    assert 'icon.setAttribute("slot", "icon")' in source
+    # mdiSwapHorizontal from @mdi/js v7.4.47 (Apache-2.0), verbatim.
+    assert (
+        'MOVE_PATH = "M21,9L17,5V8H10V10H17V13M7,11L3,15L7,19V16H14V14H7V11Z"'
+        in source
+    )
 
 
 def test_a_move_is_one_call_to_the_service_and_the_ids_are_the_rows_own():
